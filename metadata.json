@@ -1,0 +1,8 @@
+{
+  "name": "Remix DemoBank",
+  "description": "DemoBank - a demo online banking website for sending and receiving fake money.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
