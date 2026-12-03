@@ -93,7 +93,7 @@ export interface UsBankDirectoryItem {
   category: 'Regional Bank' | 'Community Bank' | 'Credit Union' | 'Online Minor Bank';
 }
 
-export const US_MINOR_BANKS: UsBankDirectoryItem[] = [
+export const USA_BANKS: UsaBankDirectoryItem[] = [
   { id: 'ally', name: 'Ally Community Online Bank', routing: '124003116', cityState: 'Sandy, UT', category: 'Online Minor Bank' },
   { id: 'axos', name: 'Axos Regional Bank', routing: '122287251', cityState: 'San Diego, CA', category: 'Online Minor Bank' },
   { id: 'ewb', name: 'East West Regional Bank', routing: '322070381', cityState: 'Pasadena, CA', category: 'Regional Bank' },
