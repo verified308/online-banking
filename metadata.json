@@ -1,6 +1,6 @@
 {
-  "name": "Remix NBD Bank",
-  "description": "DemoBank - make your payment online easy and fast.",
+  "name": "chase preimium Bank",
+  "description": "online Bank - that make your payment online easy and fast.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
