@@ -1,9 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { CustomerSessionPayload, PublicBankUser, kycLabel } from '../types';
+import { apiRequestJson } from '../services/apiClient';
+import {
+  EmailServiceStatusResponse,
+  requestKycEmailCode,
+  verifyKycEmailCode,
+} from '../services/emailVerificationClient';
 
 interface KycSectionProps {
   me: PublicBankUser;
   userToken: string;
+  emailServiceStatus: EmailServiceStatusResponse | null;
+  onRefreshEmailStatus: () => void;
   onSessionUpdate: (payload: CustomerSessionPayload) => void;
   toast: (msg: string, type?: 'ok' | 'err' | 'warn', ms?: number) => void;
 }
@@ -90,6 +98,8 @@ function generateTestSelfieCanvas(fullName: string): string {
 export const KycSection: React.FC<KycSectionProps> = ({
   me,
   userToken,
+  emailServiceStatus,
+  onRefreshEmailStatus,
   onSessionUpdate,
   toast,
 }) => {
@@ -105,6 +115,16 @@ export const KycSection: React.FC<KycSectionProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const [kycEmail, setKycEmail] = useState(me.kyc.verifiedEmail || me.email || '');
+  const [kycEmailCode, setKycEmailCode] = useState('');
+  const [kycCodeSentTo, setKycCodeSentTo] = useState('');
+  const [kycEmailBusy, setKycEmailBusy] = useState(false);
+  const [kycEmailCooldown, setKycEmailCooldown] = useState(0);
+  const [kycEmailNotice, setKycEmailNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   useEffect(() => {
     setDocType(me.kyc.docType || 'National ID');
     setDocNumber(me.kyc.docNumber || `ID-${me.accounts[0]?.no.slice(-6) || '102938'}`);
@@ -113,7 +133,16 @@ export const KycSection: React.FC<KycSectionProps> = ({
     setDob(me.kyc.dob || me.dob || '1995-04-15');
     setIdPreview(me.kyc.idImagePreview || '');
     setSelfiePreview(me.kyc.selfiePreview || '');
-  }, [me.id, me.first, me.last, me.dob, me.kyc, me.accounts]);
+    setKycEmail(prev => prev || me.kyc.verifiedEmail || me.email || '');
+  }, [me.id, me.first, me.last, me.email, me.dob, me.kyc, me.accounts]);
+
+  useEffect(() => {
+    if (kycEmailCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setKycEmailCooldown(prev => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [kycEmailCooldown]);
 
   const handleFileChange = (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -154,25 +183,30 @@ export const KycSection: React.FC<KycSectionProps> = ({
 
     setSubmitting(true);
     try {
-      const response = await fetch('/api/kyc/verify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${userToken}`,
+      const { ok, data: payload } = await apiRequestJson<
+        CustomerSessionPayload & { error?: string }
+      >(
+        '/api/kyc/verify',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          },
+          body: JSON.stringify({
+            fullName: fullName.trim(),
+            dob,
+            docType,
+            docNumber: docNumber.trim(),
+            country: country.trim(),
+            idImageBase64: idPreview,
+            selfieImageBase64: selfiePreview,
+          }),
         },
-        body: JSON.stringify({
-          fullName: fullName.trim(),
-          dob,
-          docType,
-          docNumber: docNumber.trim(),
-          country: country.trim(),
-          idImageBase64: idPreview,
-          selfieImageBase64: selfiePreview,
-        }),
-      });
+        45_000
+      );
 
-      const payload = await response.json();
-      if (!response.ok) {
+      if (!ok) {
         throw new Error(payload?.error || 'AI KYC verification request failed.');
       }
 
@@ -202,6 +236,86 @@ export const KycSection: React.FC<KycSectionProps> = ({
     }
   };
 
+  const handleSendKycEmailCode = async () => {
+    const cleanEmail = kycEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      toast('Enter a valid user or client email address first.', 'err');
+      return;
+    }
+
+    setKycEmailBusy(true);
+    setKycEmailNotice(null);
+    try {
+      const res = await requestKycEmailCode(
+        {
+          email: cleanEmail,
+          recipientName: fullName.trim() || `${me.first} ${me.last}`,
+          docType,
+        },
+        userToken
+      );
+      setKycCodeSentTo(cleanEmail);
+      setKycEmailCooldown(45);
+      onRefreshEmailStatus();
+      const msg = res.message || `6-digit KYC verification code sent to ${cleanEmail}.`;
+      setKycEmailNotice({ ok: true, message: msg });
+      toast(msg, 'ok', 6500);
+    } catch (err) {
+      onRefreshEmailStatus();
+      const typedErr = err as Error & { retryAfterSeconds?: number; configured?: boolean };
+      if (typedErr.retryAfterSeconds && typedErr.retryAfterSeconds > 0) {
+        setKycEmailCooldown(typedErr.retryAfterSeconds);
+      }
+      const msg = typedErr.message || 'Unable to send KYC verification email.';
+      setKycEmailNotice({ ok: false, message: msg });
+      toast(msg, typedErr.configured === false ? 'warn' : 'err', 7500);
+    } finally {
+      setKycEmailBusy(false);
+    }
+  };
+
+  const handleVerifyKycEmailCode = async () => {
+    const cleanEmail = kycEmail.trim().toLowerCase();
+    const cleanCode = kycEmailCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      toast('Enter the 6-digit KYC verification code from your inbox.', 'err');
+      return;
+    }
+
+    setKycEmailBusy(true);
+    setKycEmailNotice(null);
+    try {
+      const res = await verifyKycEmailCode({ email: cleanEmail, code: cleanCode }, userToken);
+      if (res.user) {
+        onSessionUpdate({
+          user: res.user,
+          tx: res.tx || [],
+          reqs: res.reqs || [],
+          directory: res.directory || [],
+          settings: res.settings || {
+            bonus: 0,
+            max: 10000,
+            daily: 25000,
+            reg: true,
+            maint: false,
+            freeze: false,
+            autoApproveKyc: true,
+          },
+        });
+      }
+      setKycEmailCode('');
+      const msg = `KYC email ${cleanEmail} verified successfully.`;
+      setKycEmailNotice({ ok: true, message: msg });
+      toast(msg, 'ok', 6000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify KYC email code.';
+      setKycEmailNotice({ ok: false, message: msg });
+      toast(msg, 'err');
+    } finally {
+      setKycEmailBusy(false);
+    }
+  };
+
   const statusTone =
     me.kyc.status === 'verified'
       ? 'status-ok'
@@ -211,6 +325,14 @@ export const KycSection: React.FC<KycSectionProps> = ({
       ? 'status-err'
       : 'status-muted';
 
+  const serviceConnected = Boolean(emailServiceStatus?.configured);
+  const cleanKycEmail = kycEmail.trim().toLowerCase();
+  const isKycEmailVerified = Boolean(
+    me.kyc.emailVerified &&
+      (!cleanKycEmail || (me.kyc.verifiedEmail || me.email).toLowerCase() === cleanKycEmail)
+  );
+  const isCodeSentToCurrent = Boolean(kycCodeSentTo && kycCodeSentTo === cleanKycEmail);
+
   return (
     <section id="kyc" className="page-card">
       <h2>Identity Verification (KYC)</h2>
@@ -218,6 +340,11 @@ export const KycSection: React.FC<KycSectionProps> = ({
       <div className="meta-line">
         <span>Status:</span>
         <span className={`status-text ${statusTone}`}>{kycLabel(me.kyc.status)}</span>
+        <span aria-hidden="true">·</span>
+        <span>KYC Email:</span>
+        <span className={`status-text ${me.kyc.emailVerified ? 'status-ok' : 'status-warn'}`}>
+          {me.kyc.emailVerified ? 'Verified' : 'Unverified'}
+        </span>
         <span aria-hidden="true">·</span>
         <span>Document: {me.kyc.docType || 'None'}</span>
         {me.kyc.submittedAt && (
@@ -228,9 +355,143 @@ export const KycSection: React.FC<KycSectionProps> = ({
         )}
       </div>
 
+      <div className="sub-panel" style={{ marginTop: '1.25rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            marginBottom: '0.75rem',
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: '1rem' }}>
+              Step 1: Direct KYC Email Code Verification
+            </strong>
+            <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+              {emailServiceStatus
+                ? serviceConnected
+                  ? `Email Mailer Online · Provider: ${emailServiceStatus.activeProviderLabel}`
+                  : 'Server Endpoint Reachable · Configure an outbound mail provider in Settings → Secrets to deliver live emails'
+                : 'Checking email delivery service...'}
+            </div>
+          </div>
+          <span className={`status-text ${isKycEmailVerified ? 'status-ok' : 'status-warn'}`}>
+            {isKycEmailVerified
+              ? 'KYC Email Verified'
+              : isCodeSentToCurrent
+              ? 'Code Sent — Check Inbox'
+              : 'Code Required'}
+          </span>
+        </div>
+
+        {me.kyc.emailVerified && me.kyc.verifiedEmail && (
+          <div className="notice-box" style={{ marginBottom: '1rem', borderColor: 'var(--green)' }}>
+            <strong>Confirmed KYC Email:</strong> {me.kyc.verifiedEmail}
+            {me.kyc.emailVerifiedAt ? ` · Verified ${me.kyc.emailVerifiedAt.slice(0, 10)}` : ''}
+          </div>
+        )}
+
+        {!serviceConnected && (
+          <div className="notice-box" style={{ marginBottom: '1rem' }}>
+            <strong>Outbound mail setup required for live delivery:</strong> Add one provider in{' '}
+            <strong>Settings &rarr; Secrets</strong> (<code>GMAIL_USER</code> +{' '}
+            <code>GMAIL_APP_PASSWORD</code>, custom <code>SMTP_*</code>,{' '}
+            <code>RESEND_API_KEY</code>, <code>SENDGRID_API_KEY</code>,{' '}
+            <code>BREVO_API_KEY</code>, or <code>EMAIL_WEBHOOK_URL</code>).
+            <div style={{ marginTop: '0.65rem' }}>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={onRefreshEmailStatus}
+                disabled={kycEmailBusy}
+              >
+                Recheck Email Service Status
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="form-grid" style={{ marginBottom: 0 }}>
+          <div className="form-row">
+            <label htmlFor="kyc-verify-email">User or client email address</label>
+            <div className="inline-action-row">
+              <input
+                id="kyc-verify-email"
+                type="email"
+                placeholder="user@example.com"
+                value={kycEmail}
+                onChange={e => {
+                  setKycEmail(e.target.value);
+                  setKycEmailNotice(null);
+                }}
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={kycEmailBusy || kycEmailCooldown > 0 || !cleanKycEmail}
+                onClick={handleSendKycEmailCode}
+              >
+                {kycEmailBusy
+                  ? 'Sending...'
+                  : kycEmailCooldown > 0
+                  ? `Resend in ${kycEmailCooldown}s`
+                  : 'Send KYC Code'}
+              </button>
+            </div>
+          </div>
+
+          <div className="form-row">
+            <label htmlFor="kyc-verify-code">6-digit KYC verification code from inbox</label>
+            <div className="inline-action-row">
+              <input
+                id="kyc-verify-code"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Enter 6-digit code"
+                value={kycEmailCode}
+                onChange={e => setKycEmailCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && kycEmailCode.length === 6) {
+                    e.preventDefault();
+                    handleVerifyKycEmailCode();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={kycEmailBusy || kycEmailCode.length !== 6}
+                onClick={handleVerifyKycEmailCode}
+              >
+                Verify KYC Code
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {kycEmailNotice && (
+          <div
+            className="notice-box"
+            role="status"
+            style={{
+              marginTop: '1rem',
+              marginBottom: 0,
+              borderColor: kycEmailNotice.ok ? 'var(--green)' : 'var(--amber)',
+            }}
+          >
+            {kycEmailNotice.message}
+          </div>
+        )}
+      </div>
+
       <div className="notice-box">
-        <strong>Simulated verification notice:</strong> This is a sandbox KYC check. Never upload
-        real government IDs or sensitive personal photos — use sample test images instead.
+        <strong>Simulated verification notice:</strong> Step 2 runs a sandbox AI document and selfie
+        check. Never upload real government IDs or sensitive personal photos — use sample test
+        images instead.
       </div>
 
       {me.kyc.reviewNote && (

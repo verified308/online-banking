@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0a2458" />
     <title>YourNextDoor Online Bank</title>
     <meta name="description" content="YourNextDoor Online Bank - Simulated online banking, transfers, debit and credit cards, owner-controlled funding, and AI KYC verification." />
     <meta property="og:title" content="YourNextDoor Online Bank" />
@@ -15,6 +16,14 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      try {
+        var t = localStorage.getItem('ynd_theme_mode');
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.setAttribute('data-theme', t);
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

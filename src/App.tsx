@@ -4,11 +4,16 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import {
+  CRYPTO_ASSETS,
+  CryptoAssetInfo,
+  CryptoSymbol,
   CustomerSessionPayload,
   OwnerStatePayload,
   PROTECTED_ROUTES,
   TxFilter,
+  US_MINOR_BANKS,
   cap,
   getUserTx,
   kycLabel,
@@ -18,6 +23,15 @@ import {
 } from './types';
 import { KycSection } from './components/KycSection';
 import { OwnerPanel, OwnerTab } from './components/OwnerPanel';
+import { PasswordInput } from './components/PasswordInput';
+import { EmailVerificationBox } from './components/EmailVerificationBox';
+import {
+  EmailServiceStatusResponse,
+  fetchEmailServiceStatus,
+  requestEmailVerificationCode,
+  submitEmailVerificationCode,
+} from './services/emailVerificationClient';
+import { apiRequestJson, buildApiUrl } from './services/apiClient';
 
 interface ToastItem {
   id: number;
@@ -38,7 +52,11 @@ interface PublicConfig {
   maint: boolean;
   ownerClaimed: boolean;
   configuredViaEnv: boolean;
+  emailDeliveryConfigured: boolean;
 }
+
+type ThemeMode = 'system' | 'light' | 'dark';
+const THEME_STORAGE_KEY = 'ynd_theme_mode';
 
 const DEFAULT_FILTER: TxFilter = { type: 'all', from_date: '', to_date: '', q: '' };
 const BANK_LOGO_PATH = '/src/assets/images/bank_logo_emblem_1796097368121.jpg';
@@ -53,6 +71,7 @@ const OWNER_TAB_ROUTES: Record<string, OwnerTab> = {
   'owner-users': 'users',
   'owner-funds': 'funds',
   'owner-transactions': 'transactions',
+  'owner-transaction-logs': 'transaction-logs',
   'owner-support': 'support',
   'owner-settings': 'settings',
   'owner-admins': 'admins',
@@ -71,6 +90,7 @@ export default function App() {
     maint: false,
     ownerClaimed: false,
     configuredViaEnv: false,
+    emailDeliveryConfigured: false,
   });
 
   const [route, setRoute] = useState<string>(() => window.location.hash.slice(1) || 'home');
@@ -86,6 +106,7 @@ export default function App() {
 
   const userTokenRef = useRef<string | null>(null);
   const ownerTokenRef = useRef<string | null>(null);
+  const prevTotalBalRef = useRef<number | null>(null);
   userTokenRef.current = userToken;
   ownerTokenRef.current = ownerToken;
 
@@ -106,10 +127,52 @@ export default function App() {
   const [cardOnline, setCardOnline] = useState(true);
   const [cardIntl, setCardIntl] = useState(false);
   const [cardLimit, setCardLimit] = useState('2000');
+  const [cardLinkedAcct, setCardLinkedAcct] = useState('');
 
   // Credit card state
   const [creditOnline, setCreditOnline] = useState(true);
   const [creditIntl, setCreditIntl] = useState(false);
+  const [creditPayFrom, setCreditPayFrom] = useState('');
+  const [creditPayAmt, setCreditPayAmt] = useState('');
+
+  // Account signup card enrollment state
+  const [regWantDebit, setRegWantDebit] = useState(false);
+  const [regWantCredit, setRegWantCredit] = useState(false);
+  const [regCreditTier, setRegCreditTier] = useState<'Standard Blue' | 'Platinum Blue'>(
+    'Standard Blue'
+  );
+  const [regCreditLimit, setRegCreditLimit] = useState('2500');
+
+  // Email verification state (signup + profile)
+  const [regEmail, setRegEmail] = useState('');
+  const [regVerifyCode, setRegVerifyCode] = useState('');
+  const [regEmailVerifyToken, setRegEmailVerifyToken] = useState('');
+  const [regEmailVerifiedFor, setRegEmailVerifiedFor] = useState('');
+  const [emailCodeSentTo, setEmailCodeSentTo] = useState('');
+  const [profVerifyCode, setProfVerifyCode] = useState('');
+  const [emailVerifyBusy, setEmailVerifyBusy] = useState(false);
+  const [emailServiceStatus, setEmailServiceStatus] =
+    useState<EmailServiceStatusResponse | null>(null);
+
+  // Cryptocurrency Desk state
+  const [cryptoRates, setCryptoRates] = useState<CryptoAssetInfo[]>(CRYPTO_ASSETS);
+  const [cryptoBuySymbol, setCryptoBuySymbol] = useState<CryptoSymbol>('BTC');
+  const [cryptoBuyFrom, setCryptoBuyFrom] = useState('');
+  const [cryptoSellSymbol, setCryptoSellSymbol] = useState<CryptoSymbol>('BTC');
+  const [cryptoSellTo, setCryptoSellTo] = useState('');
+  const [cryptoSellAmt, setCryptoSellAmt] = useState('');
+  const [cryptoSendSymbol, setCryptoSendSymbol] = useState<CryptoSymbol>('BTC');
+  const [cryptoBusy, setCryptoBusy] = useState(false);
+
+  // U.S. Minor & Regional Banks ACH state
+  const [usBankDirectoryChoice, setUsBankDirectoryChoice] = useState<string>(US_MINOR_BANKS[0].id);
+  const [usBankName, setUsBankName] = useState<string>(US_MINOR_BANKS[0].name);
+  const [usBankRouting, setUsBankRouting] = useState<string>(US_MINOR_BANKS[0].routing);
+  const [usBankCityState, setUsBankCityState] = useState<string>(US_MINOR_BANKS[0].cityState);
+  const [usBankSearch, setUsBankSearch] = useState('');
+  const [usTransferFrom, setUsTransferFrom] = useState('');
+  const [usTransferBankId, setUsTransferBankId] = useState('');
+  const [usBankBusy, setUsBankBusy] = useState(false);
 
   // Profile state
   const [profName, setProfName] = useState('');
@@ -118,6 +181,22 @@ export default function App() {
   const [notifyEmail, setNotifyEmail] = useState(true);
   const [notifyLow, setNotifyLow] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
+
+  // Appearance / theme override state ('system' | 'light' | 'dark')
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch {
+      /* ignore storage errors */
+    }
+    return 'system';
+  });
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
 
   const toast = useCallback((msg: string, type: 'ok' | 'err' | 'warn' = 'ok', ms = 4500) => {
     const id = ++toastSeq.current;
@@ -150,43 +229,87 @@ export default function App() {
 
   const fetchPublicConfig = useCallback(async () => {
     try {
-      const res = await fetch('/api/public/config');
-      if (res.ok) {
-        const cfg = (await res.json()) as PublicConfig;
-        setPublicConfig(cfg);
+      const { ok, data } = await apiRequestJson<PublicConfig>('/api/public/config', {
+        method: 'GET',
+      });
+      if (ok) {
+        setPublicConfig(data);
       }
     } catch {
       /* ignore */
     }
   }, []);
 
+  const refreshEmailServiceStatus = useCallback(async () => {
+    try {
+      const status = await fetchEmailServiceStatus();
+      setEmailServiceStatus(status);
+      setPublicConfig(prev => ({
+        ...prev,
+        emailDeliveryConfigured: Boolean(status.configured),
+      }));
+    } catch {
+      setEmailServiceStatus(prev =>
+        prev ? { ...prev, serviceReachable: false } : null
+      );
+    }
+  }, []);
+
+  const applyCustomerSession = useCallback(
+    (data: CustomerSessionPayload, notifyIncrease = false) => {
+      const nextTotal = r2(data.user.accounts.reduce((s, a) => s + a.bal, 0));
+      if (
+        notifyIncrease &&
+        prevTotalBalRef.current !== null &&
+        nextTotal > prevTotalBalRef.current
+      ) {
+        const diff = r2(nextTotal - prevTotalBalRef.current);
+        toast(`+${money(diff)} added to your active account balance!`, 'ok', 6500);
+      }
+      prevTotalBalRef.current = nextTotal;
+      setCustomerSession({
+        user: data.user,
+        tx: data.tx,
+        reqs: data.reqs,
+        directory: data.directory,
+        settings: data.settings,
+      });
+    },
+    [toast]
+  );
+
   const refreshCustomerSession = useCallback(async () => {
     const token = userTokenRef.current;
     if (!token) return;
     try {
-      const res = await fetch('/api/me', {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await fetch(buildApiUrl('/api/me'), {
+        credentials: 'same-origin',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       });
-      if (res.ok) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
         const data = (await res.json()) as CustomerSessionPayload;
-        setCustomerSession(data);
+        applyCustomerSession(data, true);
       } else if (res.status === 401 || res.status === 404) {
+        prevTotalBalRef.current = null;
         setUserToken(null);
         setCustomerSession(null);
       }
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [applyCustomerSession]);
 
   const refreshOwnerState = useCallback(async () => {
     const token = ownerTokenRef.current;
     if (!token) return;
     try {
-      const res = await fetch('/api/owner/state', {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await fetch(buildApiUrl('/api/owner/state'), {
+        credentials: 'same-origin',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       });
-      if (res.ok) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
         const data = (await res.json()) as OwnerStatePayload;
         setOwnerState(data);
       } else if (res.status === 401) {
@@ -199,8 +322,67 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (themeMode === 'light' || themeMode === 'dark') {
+      root.setAttribute('data-theme', themeMode);
+    } else {
+      root.removeAttribute('data-theme');
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      /* ignore storage errors */
+    }
+    const effectiveDark = themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', effectiveDark ? '#050e21' : '#0a2458');
+    }
+  }, [themeMode, systemPrefersDark]);
+
+  useEffect(() => {
     fetchPublicConfig();
-  }, [fetchPublicConfig]);
+    refreshEmailServiceStatus();
+    apiRequestJson<{ assets?: CryptoAssetInfo[] }>('/api/crypto/rates', { method: 'GET' })
+      .then(({ ok, data }) => {
+        if (ok && Array.isArray(data.assets) && data.assets.length > 0) {
+          setCryptoRates(data.assets);
+        }
+      })
+      .catch(() => {
+        /* ignore */
+      });
+  }, [fetchPublicConfig, refreshEmailServiceStatus]);
+
+  useEffect(() => {
+    if (!userToken) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshCustomerSession();
+      }
+    }, 4000);
+    const onFocusOrVis = () => {
+      if (document.visibilityState === 'visible') {
+        refreshCustomerSession();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVis);
+    document.addEventListener('visibilitychange', onFocusOrVis);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', onFocusOrVis);
+      document.removeEventListener('visibilitychange', onFocusOrVis);
+    };
+  }, [userToken, refreshCustomerSession]);
 
   useEffect(() => {
     if (!me) return;
@@ -214,9 +396,31 @@ export default function App() {
     setCardOnline(me.card.online);
     setCardIntl(me.card.intl);
     setCardLimit(String(me.card.limit));
+    setCardLinkedAcct(
+      me.card.linkedAccount && me.accounts.some(a => a.no === me.card.linkedAccount)
+        ? me.card.linkedAccount
+        : me.accounts[0]?.no || ''
+    );
 
     setCreditOnline(me.creditCard.online);
     setCreditIntl(me.creditCard.intl);
+    setCreditPayFrom(prev =>
+      me.accounts.some(a => a.no === prev) ? prev : me.accounts[0]?.no || ''
+    );
+    setCryptoBuyFrom(prev =>
+      me.accounts.some(a => a.no === prev) ? prev : me.accounts[0]?.no || ''
+    );
+    setCryptoSellTo(prev =>
+      me.accounts.some(a => a.no === prev) ? prev : me.accounts[0]?.no || ''
+    );
+    setUsTransferFrom(prev =>
+      me.accounts.some(a => a.no === prev) ? prev : me.accounts[0]?.no || ''
+    );
+    setUsTransferBankId(prev =>
+      (me.linkedUsBanks || []).some(b => b.id === prev)
+        ? prev
+        : me.linkedUsBanks?.[0]?.id || ''
+    );
 
     setProfName(`${me.first} ${me.last}`);
     setProfEmail(me.email);
@@ -232,10 +436,12 @@ export default function App() {
     me?.card.online,
     me?.card.intl,
     me?.card.limit,
+    me?.card.linkedAccount,
     me?.creditCard.online,
     me?.creditCard.intl,
     me?.notify.email,
     me?.notify.low,
+    me?.linkedUsBanks?.length,
   ]);
 
   const navigate = useCallback((hashRoute: string) => {
@@ -304,18 +510,8 @@ export default function App() {
     }
   };
 
-  const applyCustomerSession = (data: CustomerSessionPayload) => {
-    setCustomerSession({
-      user: data.user,
-      tx: data.tx,
-      reqs: data.reqs,
-      directory: data.directory,
-      settings: data.settings,
-    });
-  };
-
   const userPost = async <T = CustomerSessionPayload>(url: string, body: unknown): Promise<T> => {
-    const res = await fetch(url, {
+    const { ok, data } = await apiRequestJson<T & { error?: string }>(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -323,8 +519,7 @@ export default function App() {
       },
       body: JSON.stringify(body),
     });
-    const data = await res.json();
-    if (!res.ok) {
+    if (!ok) {
       throw new Error(data?.error || 'Request failed.');
     }
     return data as T;
@@ -332,6 +527,7 @@ export default function App() {
 
   /* ---------- Handlers ---------- */
   const handleLogout = () => {
+    prevTotalBalRef.current = null;
     setUserToken(null);
     setCustomerSession(null);
     toast('You have been logged out safely.');
@@ -343,6 +539,64 @@ export default function App() {
     setOwnerState(null);
     toast('Owner logged out.');
     navigate('owner-login');
+  };
+
+  const handleSendVerificationEmail = async (targetEmail: string) => {
+    const cleanEmail = targetEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      toast('Enter a valid email address first.', 'err');
+      return;
+    }
+    setEmailVerifyBusy(true);
+    try {
+      const data = await requestEmailVerificationCode(cleanEmail, userToken);
+      setEmailCodeSentTo(cleanEmail);
+      await refreshEmailServiceStatus();
+      toast(data.message || `Verification code sent to ${cleanEmail}.`, 'ok', 6500);
+    } catch (err) {
+      await refreshEmailServiceStatus();
+      const typedErr = err as Error & { configured?: boolean };
+      toast(
+        typedErr.message || 'Unable to send verification code.',
+        typedErr.configured === false ? 'warn' : 'err',
+        7500
+      );
+    } finally {
+      setEmailVerifyBusy(false);
+    }
+  };
+
+  const handleVerifyEmailCode = async (
+    targetEmail: string,
+    code: string,
+    source: 'register' | 'profile'
+  ) => {
+    const cleanEmail = targetEmail.trim().toLowerCase();
+    const cleanCode = code.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      toast('Enter the 6-digit verification code sent to your email.', 'err');
+      return;
+    }
+    setEmailVerifyBusy(true);
+    try {
+      const data = await submitEmailVerificationCode(cleanEmail, cleanCode, userToken);
+      if (source === 'register') {
+        setRegEmailVerifyToken(String(data.emailVerificationToken || ''));
+        setRegEmailVerifiedFor(cleanEmail);
+        setRegVerifyCode('');
+        toast(`Email ${cleanEmail} verified!`);
+      } else {
+        if (data.user) {
+          applyCustomerSession(data as CustomerSessionPayload);
+        }
+        setProfVerifyCode('');
+        toast('Your email address is now verified!');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to verify email code.', 'err');
+    } finally {
+      setEmailVerifyBusy(false);
+    }
   };
 
   const handleRegister = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -358,14 +612,26 @@ export default function App() {
       return;
     }
 
+    const cleanEmail = (d.email || '').trim().toLowerCase();
+    const verificationToken =
+      regEmailVerifiedFor && regEmailVerifiedFor === cleanEmail ? regEmailVerifyToken : '';
+
     try {
-      const res = await fetch('/api/auth/register', {
+      const { ok, data } = await apiRequestJson<
+        CustomerSessionPayload & { token: string; error?: string }
+      >('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(d),
+        body: JSON.stringify({
+          ...d,
+          register_debit: regWantDebit,
+          register_credit: regWantCredit,
+          credit_tier: regCreditTier,
+          requested_credit_limit: regCreditLimit,
+          email_verification_token: verificationToken,
+        }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         toast(data?.error || 'Registration failed.', 'err');
         return;
       }
@@ -373,10 +639,19 @@ export default function App() {
       setUserToken(data.token);
       applyCustomerSession(data);
       f.reset();
-      toast(`Welcome, ${data.user.first}! Your checking account is ${data.user.accounts[0]?.no}.`);
+      setRegEmail('');
+      setRegVerifyCode('');
+      setRegEmailVerifyToken('');
+      setRegEmailVerifiedFor('');
+      setEmailCodeSentTo('');
+      setRegWantDebit(false);
+      setRegWantCredit(false);
+      setRegCreditTier('Standard Blue');
+      setRegCreditLimit('2500');
+      toast(`Account created! Your checking account is ${data.user.accounts[0]?.no}.`);
       navigate('dashboard');
-    } catch {
-      toast('Unable to reach the banking server.', 'err');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to reach the banking server.', 'err');
     }
   };
 
@@ -385,13 +660,14 @@ export default function App() {
     const f = e.currentTarget;
     const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
     try {
-      const res = await fetch('/api/auth/login', {
+      const { ok, data } = await apiRequestJson<
+        CustomerSessionPayload & { token: string; error?: string }
+      >('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(d),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         toast(data?.error || 'Invalid login details.', 'err');
         return;
       }
@@ -404,8 +680,8 @@ export default function App() {
         toast('Your account is frozen. You can view it but cannot send money.', 'warn');
       }
       navigate('dashboard');
-    } catch {
-      toast('Unable to reach the banking server.', 'err');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to reach the banking server.', 'err');
     }
   };
 
@@ -414,16 +690,22 @@ export default function App() {
     const f = e.currentTarget;
     const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
     try {
-      const res = await fetch('/api/auth/forgot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: d.email }),
-      });
-      const data = await res.json();
+      const { ok, data } = await apiRequestJson<{ message?: string; error?: string }>(
+        '/api/auth/forgot',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: d.email }),
+        }
+      );
+      if (!ok) {
+        toast(data?.error || 'Unable to process password reset.', 'err');
+        return;
+      }
       toast(data?.message || 'Reset instruction processed.', 'ok', 15000);
       f.reset();
-    } catch {
-      toast('Unable to process password reset.', 'err');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to process password reset.', 'err');
     }
   };
 
@@ -559,6 +841,50 @@ export default function App() {
     setTimeout(() => document.body.classList.remove('print-tx'), 500);
   };
 
+  const handleRegisterDebitCard = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!me) return;
+    const f = e.currentTarget;
+    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
+    try {
+      const data = await userPost<CustomerSessionPayload>('/api/cards/debit/register', {
+        holder_name: d.holder_name,
+        linked_account: d.linked_account,
+        daily_limit: d.daily_limit,
+        online: Boolean(d.online),
+        intl: Boolean(d.intl),
+        pin: d.pin,
+      });
+      applyCustomerSession(data);
+      f.reset();
+      toast(`Debit Card (**** ${data.user.card.last4}) registered and active!`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to register debit card.', 'err');
+    }
+  };
+
+  const handleRegisterCreditCard = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!me) return;
+    const f = e.currentTarget;
+    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
+    try {
+      const data = await userPost<CustomerSessionPayload>('/api/cards/credit/register', {
+        holder_name: d.holder_name,
+        tier: d.tier,
+        requested_limit: d.requested_limit,
+        online: Boolean(d.online),
+        intl: Boolean(d.intl),
+        pin: d.pin,
+      });
+      applyCustomerSession(data);
+      f.reset();
+      toast(`Credit Card (**** ${data.user.creditCard.last4}) registered and active!`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to register credit card.', 'err');
+    }
+  };
+
   const handleCardForm = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!me) return;
@@ -570,6 +896,7 @@ export default function App() {
         online: cardOnline,
         intl: cardIntl,
         limit: Math.max(0, parseFloat(cardLimit) || 0),
+        linked_account: cardLinkedAcct,
       });
       applyCustomerSession(data);
       if (isFreeze) {
@@ -595,7 +922,8 @@ export default function App() {
       applyCustomerSession(data);
       f.reset();
       toast(`Debit card purchase of ${money(r2(parseFloat(d.amount)))} at ${d.merchant} completed.`);
-      if (data.user.accounts[0]) lowBalCheck(data, data.user.accounts[0].no);
+      const usedAcct = data.user.card.linkedAccount || data.user.accounts[0]?.no;
+      if (usedAcct) lowBalCheck(data, usedAcct);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Debit card purchase failed.', 'err');
     }
@@ -644,19 +972,193 @@ export default function App() {
   const handlePayCreditCard = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!me) return;
-    const f = e.currentTarget;
-    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
     try {
       const data = await userPost<CustomerSessionPayload & { paidAmt: number }>(
         '/api/cards/credit/pay',
-        d
+        {
+          from_account: creditPayFrom || me.accounts[0]?.no,
+          amount: creditPayAmt,
+        }
+      );
+      applyCustomerSession(data);
+      setCreditPayAmt('');
+      toast(`Paid ${money(data.paidAmt)} toward your credit card balance.`);
+      const payAcct = creditPayFrom || data.user.accounts[0]?.no;
+      if (payAcct) lowBalCheck(data, payAcct);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Credit card payment failed.', 'err');
+    }
+  };
+
+  const handleCryptoBuy = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!me) return;
+    const f = e.currentTarget;
+    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
+    setCryptoBusy(true);
+    try {
+      const data = await userPost<CustomerSessionPayload & { boughtQty: number; symbol: string }>(
+        '/api/crypto/buy',
+        {
+          symbol: cryptoBuySymbol,
+          from_account: cryptoBuyFrom || me.accounts[0]?.no,
+          amount_usd: d.amount_usd,
+          pin: d.pin,
+        }
       );
       applyCustomerSession(data);
       f.reset();
-      toast(`Paid ${money(data.paidAmt)} toward your credit card balance.`);
-      if (data.user.accounts[0]) lowBalCheck(data, data.user.accounts[0].no);
+      toast(`Purchased ${data.boughtQty} ${data.symbol} successfully!`);
+      lowBalCheck(data, cryptoBuyFrom || me.accounts[0]?.no || '');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Credit card payment failed.', 'err');
+      toast(err instanceof Error ? err.message : 'Cryptocurrency purchase failed.', 'err');
+    } finally {
+      setCryptoBusy(false);
+    }
+  };
+
+  const handleCryptoSell = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!me) return;
+    const f = e.currentTarget;
+    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
+    setCryptoBusy(true);
+    try {
+      const data = await userPost<CustomerSessionPayload & { soldUsd: number; symbol: string }>(
+        '/api/crypto/sell',
+        {
+          symbol: cryptoSellSymbol,
+          to_account: cryptoSellTo || me.accounts[0]?.no,
+          amount_coin: cryptoSellAmt,
+          pin: d.pin,
+        }
+      );
+      applyCustomerSession(data);
+      setCryptoSellAmt('');
+      f.reset();
+      toast(`Sold ${data.symbol} for ${money(data.soldUsd)}!`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Cryptocurrency sale failed.', 'err');
+    } finally {
+      setCryptoBusy(false);
+    }
+  };
+
+  const handleCryptoSend = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!me) return;
+    const f = e.currentTarget;
+    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
+    setCryptoBusy(true);
+    try {
+      const data = await userPost<CustomerSessionPayload & { txId: string }>('/api/crypto/send', {
+        symbol: cryptoSendSymbol,
+        destination: d.destination,
+        amount_coin: d.amount_coin,
+        pin: d.pin,
+      });
+      applyCustomerSession(data);
+      f.reset();
+      toast(`Sent ${d.amount_coin} ${cryptoSendSymbol}. Reference ${data.txId}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Cryptocurrency transfer failed.', 'err');
+    } finally {
+      setCryptoBusy(false);
+    }
+  };
+
+  const handleSelectUsBankChoice = (choiceId: string) => {
+    setUsBankDirectoryChoice(choiceId);
+    if (choiceId === 'custom') {
+      setUsBankName('');
+      setUsBankRouting('');
+      setUsBankCityState('');
+      return;
+    }
+    const found = US_MINOR_BANKS.find(b => b.id === choiceId);
+    if (found) {
+      setUsBankName(found.name);
+      setUsBankRouting(found.routing);
+      setUsBankCityState(found.cityState);
+    }
+  };
+
+  const handleLinkUsBank = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!me) return;
+    const f = e.currentTarget;
+    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
+    setUsBankBusy(true);
+    try {
+      const data = await userPost<CustomerSessionPayload>('/api/us-banks/link', {
+        bank_name: usBankName,
+        routing_number: usBankRouting,
+        city_state: usBankCityState,
+        account_type: d.account_type,
+        holder_name: d.holder_name,
+        account_number: d.account_number,
+      });
+      applyCustomerSession(data);
+      f.reset();
+      toast(`Linked ${usBankName} for ACH transfers!`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to link U.S. bank.', 'err');
+    } finally {
+      setUsBankBusy(false);
+    }
+  };
+
+  const handleUnlinkUsBank = async (bankId: string, bankName: string) => {
+    if (!me || !userToken) return;
+    const ok = await showConfirm(`Unlink ${bankName} from your external U.S. banks?`);
+    if (!ok) return;
+    setUsBankBusy(true);
+    try {
+      const { ok: resOk, data } = await apiRequestJson<
+        CustomerSessionPayload & { error?: string }
+      >(`/api/us-banks/${encodeURIComponent(bankId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${userToken}` },
+      });
+      if (!resOk) {
+        toast(data?.error || 'Unable to unlink bank.', 'err');
+        return;
+      }
+      applyCustomerSession(data as CustomerSessionPayload);
+      toast(`${bankName} unlinked.`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to unlink U.S. bank.', 'err');
+    } finally {
+      setUsBankBusy(false);
+    }
+  };
+
+  const handleUsBankTransfer = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!me) return;
+    const f = e.currentTarget;
+    const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
+    setUsBankBusy(true);
+    try {
+      const data = await userPost<CustomerSessionPayload & { txId: string; bankName: string }>(
+        '/api/us-banks/transfer',
+        {
+          from_account: usTransferFrom || me.accounts[0]?.no,
+          linked_bank_id: usTransferBankId,
+          amount: d.amount,
+          speed: d.speed,
+          memo: d.memo,
+          pin: d.pin,
+        }
+      );
+      applyCustomerSession(data);
+      f.reset();
+      toast(`ACH transfer sent to ${data.bankName}. Reference ${data.txId}`);
+      lowBalCheck(data, usTransferFrom || me.accounts[0]?.no || '');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'U.S. bank ACH transfer failed.', 'err');
+    } finally {
+      setUsBankBusy(false);
     }
   };
 
@@ -718,6 +1220,7 @@ export default function App() {
     if (!ok) return;
     try {
       await userPost('/api/profile/close', {});
+      prevTotalBalRef.current = null;
       setUserToken(null);
       setCustomerSession(null);
       toast('Your account has been closed.');
@@ -732,20 +1235,19 @@ export default function App() {
     const f = e.currentTarget;
     const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
     try {
-      const res = await fetch('/api/support', {
+      const { ok, data } = await apiRequestJson<{ ok?: boolean; error?: string }>('/api/support', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(d),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         toast(data?.error || 'Unable to send message.', 'err');
         return;
       }
       f.reset();
       toast('Message sent. Our team will reply shortly.');
-    } catch {
-      toast('Unable to send message.', 'err');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to send message.', 'err');
     }
   };
 
@@ -754,13 +1256,16 @@ export default function App() {
     const f = e.currentTarget;
     const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
     try {
-      const res = await fetch('/api/owner/setup', {
+      const { ok, data } = await apiRequestJson<{
+        token: string;
+        ownerState: OwnerStatePayload;
+        error?: string;
+      }>('/api/owner/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(d),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         toast(data?.error || 'Unable to configure Owner Control.', 'err');
         return;
       }
@@ -772,8 +1277,8 @@ export default function App() {
       toast('Owner Control configured and unlocked.');
       setOwnerTab('overview');
       navigate('owner-overview');
-    } catch {
-      toast('Unable to reach server.', 'err');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to reach server.', 'err');
     }
   };
 
@@ -782,13 +1287,16 @@ export default function App() {
     const f = e.currentTarget;
     const d = Object.fromEntries(new FormData(f)) as Record<string, string>;
     try {
-      const res = await fetch('/api/owner/login', {
+      const { ok, data } = await apiRequestJson<{
+        token: string;
+        ownerState: OwnerStatePayload;
+        error?: string;
+      }>('/api/owner/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(d),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         toast(data?.error || 'Invalid owner credentials.', 'err');
         return;
       }
@@ -799,8 +1307,8 @@ export default function App() {
       toast('Owner access granted.');
       setOwnerTab('overview');
       navigate('owner-overview');
-    } catch {
-      toast('Unable to reach server.', 'err');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to reach server.', 'err');
     }
   };
 
@@ -808,10 +1316,12 @@ export default function App() {
   const ownerOn = Boolean(ownerToken && ownerState);
   const dashAccounts = me ? me.accounts : [];
   const dashTotal = me ? r2(me.accounts.reduce((s, a) => s + a.bal, 0)) : 0;
-  const recentTx =
+  const allUserTx =
     me && customerSession
-      ? getUserTx(customerSession.tx, customerSession.directory, me).slice(0, 5)
+      ? getUserTx(customerSession.tx, customerSession.directory, me)
       : [];
+  const latestCredit = allUserTx.find(v => v.type === 'Deposit' || v.type === 'Received') || null;
+  const recentTx = allUserTx.slice(0, 5);
   const filteredTx =
     me && customerSession
       ? getUserTx(customerSession.tx, customerSession.directory, me, txFilter)
@@ -820,7 +1330,29 @@ export default function App() {
     me && customerSession
       ? customerSession.reqs.filter(r => r.from === me.id && r.status === 'pending')
       : [];
-  const creditAvail = me ? r2(Math.max(0, me.creditCard.limit - me.creditCard.balance)) : 0;
+  const isDebitIssued = Boolean(me && me.card.issued !== false);
+  const isCreditIssued = Boolean(me && me.creditCard.issued !== false);
+  const creditAvail =
+    me && isCreditIssued ? r2(Math.max(0, me.creditCard.limit - me.creditCard.balance)) : 0;
+  const cryptoPortfolioUsd = me
+    ? r2(
+        cryptoRates.reduce(
+          (sum, asset) => sum + (me.cryptoWallets?.[asset.symbol] || 0) * asset.priceUsd,
+          0
+        )
+      )
+    : 0;
+  const linkedUsBanks = me?.linkedUsBanks || [];
+  const filteredUsBanks = US_MINOR_BANKS.filter(b => {
+    const q = usBankSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      b.name.toLowerCase().includes(q) ||
+      b.routing.includes(q) ||
+      b.cityState.toLowerCase().includes(q) ||
+      b.category.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <>
@@ -859,9 +1391,6 @@ export default function App() {
                 <a href="#home" className={route === 'home' ? 'is-active' : ''}>
                   Home
                 </a>
-                <a href="#register" className={route === 'register' ? 'is-active' : ''}>
-                  Open Account
-                </a>
                 <a href="#login" className={route === 'login' ? 'is-active' : ''}>
                   Login
                 </a>
@@ -894,6 +1423,12 @@ export default function App() {
                 <a href="#cards" className={route === 'cards' ? 'is-active' : ''}>
                   Cards
                 </a>
+                <a href="#crypto" className={route === 'crypto' ? 'is-active' : ''}>
+                  Crypto
+                </a>
+                <a href="#us-banks" className={route === 'us-banks' ? 'is-active' : ''}>
+                  US Banks
+                </a>
                 <a href="#kyc" className={route === 'kyc' ? 'is-active' : ''}>
                   KYC
                 </a>
@@ -925,6 +1460,46 @@ export default function App() {
       </header>
 
       <main className="app-main">
+        {me && route !== 'dashboard' && route !== 'owner-panel' && route !== 'owner-login' && (
+          <section className="active-balance-bar" aria-label="Active Account Balance">
+            <div>
+              <div className="active-balance-bar-eyebrow">
+                Active Account Balance · {me.status === 'frozen' ? 'Frozen' : 'Active'} ·{' '}
+                {me.first} {me.last}
+              </div>
+              <div className="active-balance-bar-amount">{money(dashTotal)}</div>
+              <div className="active-balance-bar-sub">
+                {dashAccounts.map((a, idx) => (
+                  <React.Fragment key={a.no}>
+                    {idx > 0 && <span aria-hidden="true"> · </span>}
+                    <span>
+                      {a.name}: {money(a.bal)}
+                    </span>
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
+            <div className="active-balance-bar-actions">
+              <a href="#dashboard" className="btn-hero-outline btn-sm">
+                Dashboard
+              </a>
+              <a href="#send-money" className="btn-hero-outline btn-sm">
+                Send Money
+              </a>
+              <button
+                type="button"
+                className="btn-hero-outline btn-sm"
+                onClick={() => {
+                  refreshCustomerSession();
+                  toast('Active balance synced.');
+                }}
+              >
+                Refresh
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* ================= HOME (SPACIOUS STRAIGHT-LINE 9-BAND EXPERIENCE) ================= */}
         {route === 'home' && (
           <div id="home" className="landing-stack">
@@ -959,27 +1534,17 @@ export default function App() {
                 </div>
 
                 <div className="hero-media">
-                  {!heroImgError ? (
-                    <img
-                      src={BANK_BUILDING_PATH}
-                      alt="YourNextDoor Online Bank headquarters architectural facade"
-                      referrerPolicy="no-referrer"
-                      onError={() => setHeroImgError(true)}
-                    />
-                  ) : (
-                    <div
-                      style={{
-                        height: '100%',
-                        display: 'grid',
-                        placeItems: 'center',
-                        padding: '2rem',
-                        color: '#dbeafe',
-                        textAlign: 'center',
-                      }}
-                    >
-                      YourNextDoor Online Bank
-                    </div>
-                  )}
+                  <video
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    width="100%"
+                    poster={!heroImgError ? BANK_BUILDING_PATH : undefined}
+                    aria-label="YourNextDoor Online Bank showcase video"
+                  >
+                    <source src="your-video-link.mp4" type="video/mp4" />
+                  </video>
                 </div>
               </div>
 
@@ -1000,9 +1565,19 @@ export default function App() {
                   who opens an account.
                 </div>
                 <div className="hero-highlight-item">
-                  <strong>AI KYC Identity Verification</strong>
-                  Multimodal document and portrait inspection paired with manual Owner Control
-                  review.
+                  <strong>AI KYC &amp; Direct Email Verification</strong>
+                  Multimodal document and portrait inspection plus direct 6-digit email verification
+                  codes delivered to customer inboxes.
+                </div>
+                <div className="hero-highlight-item">
+                  <strong>Cryptocurrency Wallet &amp; Trading Desk</strong>
+                  Buy, sell, and send Bitcoin, Ethereum, USDC, Solana, Litecoin, and XRP directly
+                  against your active bank balances.
+                </div>
+                <div className="hero-highlight-item">
+                  <strong>U.S. Minor &amp; Regional Banks (ACH)</strong>
+                  Browse 15 U.S. community, regional, online banks, and credit unions with ABA
+                  routing numbers or add any U.S. minor bank for ACH transfers.
                 </div>
               </div>
             </section>
@@ -1062,12 +1637,30 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                  <h4>Virtual Debit Card (Main Checking)</h4>
+                  <h4>Virtual Debit Card (Linked to Bank Account)</h4>
                   <p>
-                    Draws directly from your Main Checking balance. Adjust your daily spend limit,
-                    toggle online or international payments, freeze or unfreeze the card immediately,
-                    and record merchant purchases.
+                    Register for a Debit Card during signup or on the Cards page. Draws directly
+                    from your chosen bank account, with adjustable daily spend limits, online &amp;
+                    international locks, instant freeze/unfreeze, and real-time merchant payments.
                   </p>
+                  <div style={{ marginTop: '1.15rem' }}>
+                    {me ? (
+                      <a href="#cards" className="btn-primary btn-sm">
+                        {isDebitIssued ? 'Manage & Use Debit Card' : 'Register for Debit Card'}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        onClick={() => {
+                          setRegWantDebit(true);
+                          navigate('register');
+                        }}
+                      >
+                        Register for Debit Card
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="card-photo-feature">
@@ -1087,10 +1680,28 @@ export default function App() {
                   </div>
                   <h4>Virtual Credit Card (Revolving Credit Line)</h4>
                   <p>
-                    Includes a dedicated credit limit (configurable by Owner Control), available
-                    credit tracking, current credit balance readout, merchant charges, and
-                    one-click repayments from Main Checking.
+                    Register for a Standard Blue or Platinum Blue Credit Card with available credit
+                    tracking, current balance readout, merchant charges, and flexible repayments
+                    from your Checking or Savings account.
                   </p>
+                  <div style={{ marginTop: '1.15rem' }}>
+                    {me ? (
+                      <a href="#cards" className="btn-primary btn-sm">
+                        {isCreditIssued ? 'Manage & Use Credit Card' : 'Register for Credit Card'}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        onClick={() => {
+                          setRegWantCredit(true);
+                          navigate('register');
+                        }}
+                      >
+                        Register for Credit Card
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </section>
@@ -1315,8 +1926,51 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="reg-email">Email address</label>
-                    <input type="email" id="reg-email" name="email" required autoComplete="email" />
+                    <div className="inline-action-row">
+                      <input
+                        type="email"
+                        id="reg-email"
+                        name="email"
+                        required
+                        autoComplete="email"
+                        value={regEmail}
+                        onChange={e => {
+                          setRegEmail(e.target.value);
+                          if (e.target.value.trim().toLowerCase() !== regEmailVerifiedFor) {
+                            setRegEmailVerifiedFor('');
+                            setRegEmailVerifyToken('');
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={emailVerifyBusy || !regEmail.trim()}
+                        onClick={() => handleSendVerificationEmail(regEmail)}
+                      >
+                        {emailVerifyBusy ? 'Sending...' : 'Send Verification Code'}
+                      </button>
+                    </div>
                   </div>
+                  <EmailVerificationBox
+                    mode="register"
+                    email={regEmail}
+                    verified={Boolean(
+                      regEmailVerifiedFor &&
+                        regEmailVerifiedFor === regEmail.trim().toLowerCase()
+                    )}
+                    emailServiceStatus={emailServiceStatus}
+                    code={regVerifyCode}
+                    onCodeChange={setRegVerifyCode}
+                    codeSentTo={emailCodeSentTo}
+                    busy={emailVerifyBusy}
+                    onSendCode={() => handleSendVerificationEmail(regEmail)}
+                    onVerifyCode={() => handleVerifyEmailCode(regEmail, regVerifyCode, 'register')}
+                    onRefreshStatus={() => {
+                      refreshEmailServiceStatus();
+                      toast('Email verification service status checked.');
+                    }}
+                  />
                   <div className="form-row">
                     <label htmlFor="reg-phone">Phone number</label>
                     <input type="tel" id="reg-phone" name="phone" autoComplete="tel" />
@@ -1340,8 +1994,7 @@ export default function App() {
                 <div className="form-grid">
                   <div className="form-row">
                     <label htmlFor="reg-password">Password (8+ characters)</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="reg-password"
                       name="password"
                       required
@@ -1351,8 +2004,7 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="reg-password2">Confirm password</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="reg-password2"
                       name="password_confirm"
                       required
@@ -1362,8 +2014,7 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="reg-pin">4-digit transaction PIN</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="reg-pin"
                       name="pin"
                       required
@@ -1373,6 +2024,67 @@ export default function App() {
                     />
                   </div>
                 </div>
+              </fieldset>
+
+              <fieldset>
+                <legend>Debit &amp; Credit Card Registration (Optional)</legend>
+                <div className="inline-check">
+                  <input
+                    type="checkbox"
+                    id="reg-want-debit"
+                    checked={regWantDebit}
+                    onChange={e => setRegWantDebit(e.target.checked)}
+                  />
+                  <label htmlFor="reg-want-debit">
+                    Register for a Debit Card (linked to your primary account)
+                  </label>
+                </div>
+                <div className="inline-check">
+                  <input
+                    type="checkbox"
+                    id="reg-want-credit"
+                    checked={regWantCredit}
+                    onChange={e => setRegWantCredit(e.target.checked)}
+                  />
+                  <label htmlFor="reg-want-credit">
+                    Register for a Credit Card (revolving credit line)
+                  </label>
+                </div>
+                {regWantCredit && (
+                  <div className="form-grid" style={{ marginTop: '1rem' }}>
+                    <div className="form-row">
+                      <label htmlFor="reg-credit-tier">Credit card tier</label>
+                      <select
+                        id="reg-credit-tier"
+                        value={regCreditTier}
+                        onChange={e =>
+                          setRegCreditTier(
+                            e.target.value === 'Platinum Blue' ? 'Platinum Blue' : 'Standard Blue'
+                          )
+                        }
+                      >
+                        <option value="Standard Blue">Standard Blue (up to $10,000)</option>
+                        <option value="Platinum Blue">Platinum Blue (up to $25,000)</option>
+                      </select>
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="reg-credit-limit">Requested credit limit (USD)</label>
+                      <input
+                        id="reg-credit-limit"
+                        type="number"
+                        min="500"
+                        max={regCreditTier === 'Platinum Blue' ? 25000 : 10000}
+                        step="100"
+                        value={regCreditLimit}
+                        onChange={e => setRegCreditLimit(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+                <p style={{ margin: '0.5rem 0 0', fontSize: '0.86rem', color: 'var(--muted)' }}>
+                  You can also register for either a Debit Card or Credit Card anytime later from the
+                  Cards page.
+                </p>
               </fieldset>
 
               <div className="inline-check">
@@ -1406,8 +2118,7 @@ export default function App() {
               </div>
               <div className="form-row">
                 <label htmlFor="login-password">Password</label>
-                <input
-                  type="password"
+                <PasswordInput
                   id="login-password"
                   name="password"
                   required
@@ -1472,7 +2183,7 @@ export default function App() {
 
             <div className="meta-line">
               <span>
-                Welcome back,{' '}
+                Account Holder:{' '}
                 <strong>
                   {me.first} {me.last}
                 </strong>
@@ -1501,6 +2212,81 @@ export default function App() {
                   {kycLabel(me.kyc.status)}
                 </strong>
               </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Email:{' '}
+                <strong className={me.emailVerified ? 'status-ok' : 'status-warn'}>
+                  {me.emailVerified ? 'Verified' : 'Unverified'}
+                </strong>
+              </span>
+            </div>
+
+            <div className="balance-hero-card" aria-label="Active Account Balance Overview">
+              <div className="balance-hero-top">
+                <div className="balance-hero-label">Active Account Balance</div>
+                <div className="balance-hero-meta">
+                  {me.status === 'frozen' ? 'Account Frozen' : 'Active & Ready'} · Primary #
+                  <span className="font-mono-num">{me.accounts[0]?.no}</span>
+                </div>
+              </div>
+
+              <div className="balance-hero-amount">{money(dashTotal)}</div>
+              <div className="balance-hero-caption">
+                Combined balance across {dashAccounts.length} active bank accounts for {me.first}{' '}
+                {me.last}
+              </div>
+
+              <div className="balance-split-grid">
+                {dashAccounts.map(a => (
+                  <div key={a.no} className="balance-split-item">
+                    <div className="balance-split-title">{a.name}</div>
+                    <div className="balance-split-value">{money(a.bal)}</div>
+                    <div className="balance-split-acct">Acct {a.no}</div>
+                  </div>
+                ))}
+                <div className="balance-split-item">
+                  <div className="balance-split-title">Credit Card Available</div>
+                  <div className="balance-split-value">
+                    {isCreditIssued ? money(creditAvail) : 'Not Registered'}
+                  </div>
+                  <div className="balance-split-acct">
+                    {isCreditIssued
+                      ? `Limit ${money(me.creditCard.limit)} · **** ${me.creditCard.last4}`
+                      : 'Register on Cards page'}
+                  </div>
+                </div>
+              </div>
+
+              {latestCredit && (
+                <div className="balance-latest-credit">
+                  <span>
+                    Latest Credit: <strong>{latestCredit.desc}</strong> ({latestCredit.t.date.slice(0, 10)})
+                  </span>
+                  <span className="balance-latest-credit-amt">+{money(latestCredit.t.amt)}</span>
+                </div>
+              )}
+
+              <div className="balance-hero-actions">
+                <a href="#send-money" className="btn-hero-outline">
+                  Send Money
+                </a>
+                <a href="#cards" className="btn-hero-outline">
+                  Debit &amp; Credit Cards
+                </a>
+                <a href="#transactions" className="btn-hero-outline">
+                  Transaction History
+                </a>
+                <button
+                  type="button"
+                  className="btn-hero-outline"
+                  onClick={() => {
+                    refreshCustomerSession();
+                    toast('Active balance synced.');
+                  }}
+                >
+                  Sync Balance
+                </button>
+              </div>
             </div>
 
             {me.kyc.status !== 'verified' && (
@@ -1533,13 +2319,15 @@ export default function App() {
                     <th>Account Number</th>
                     <th>Type</th>
                     <th>Status</th>
-                    <th style={{ textAlign: 'right' }}>Balance</th>
+                    <th style={{ textAlign: 'right' }}>Active Balance</th>
                   </tr>
                 </thead>
                 <tbody>
                   {dashAccounts.map(a => (
                     <tr key={a.no}>
-                      <td>{a.name}</td>
+                      <td>
+                        <strong>{a.name}</strong>
+                      </td>
                       <td className="font-mono-num">{a.no}</td>
                       <td>{cap(a.type)}</td>
                       <td>
@@ -1551,16 +2339,16 @@ export default function App() {
                           {me.status === 'frozen' ? 'Frozen' : 'Active'}
                         </span>
                       </td>
-                      <td className="num-cell">{money(a.bal)}</td>
+                      <td className="bal-bold-cell">{money(a.bal)}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr>
                     <th scope="row" colSpan={4}>
-                      Total Balance
+                      Total Active Account Balance
                     </th>
-                    <td className="num-cell">{money(dashTotal)}</td>
+                    <td className="bal-bold-cell">{money(dashTotal)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -1568,16 +2356,66 @@ export default function App() {
 
             <div className="kpi-strip">
               <div className="kpi-cell">
-                <div className="kpi-label">Debit Card (**** {me.card.last4})</div>
-                <div className="kpi-value">
-                  {me.card.frozen ? 'Frozen' : `${money(me.card.limit)} / day`}
+                <div>
+                  <div className="kpi-label">
+                    {isDebitIssued ? `Debit Card (**** ${me.card.last4})` : 'Debit Card'}
+                  </div>
+                  {!isDebitIssued && (
+                    <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                      Not registered yet
+                    </div>
+                  )}
                 </div>
+                {isDebitIssued ? (
+                  <div className="kpi-value">
+                    {me.card.frozen ? 'Frozen' : `${money(me.card.limit)} / day`}
+                  </div>
+                ) : (
+                  <a href="#cards" className="btn-primary btn-sm">
+                    Register Debit Card
+                  </a>
+                )}
               </div>
               <div className="kpi-cell">
-                <div className="kpi-label">Credit Card (**** {me.creditCard.last4})</div>
-                <div className="kpi-value">
-                  {money(me.creditCard.balance)} / {money(me.creditCard.limit)}
+                <div>
+                  <div className="kpi-label">
+                    {isCreditIssued
+                      ? `Credit Card (**** ${me.creditCard.last4})`
+                      : 'Credit Card'}
+                  </div>
+                  {!isCreditIssued && (
+                    <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                      Not registered yet
+                    </div>
+                  )}
                 </div>
+                {isCreditIssued ? (
+                  <div className="kpi-value">
+                    {money(me.creditCard.balance)} / {money(me.creditCard.limit)}
+                  </div>
+                ) : (
+                  <a href="#cards" className="btn-primary btn-sm">
+                    Register Credit Card
+                  </a>
+                )}
+              </div>
+              <div className="kpi-cell">
+                <div>
+                  <div className="kpi-label">Cryptocurrency Wallet</div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                    BTC, ETH, USDC, SOL, LTC, XRP
+                  </div>
+                </div>
+                <div className="kpi-value">{money(cryptoPortfolioUsd)}</div>
+              </div>
+              <div className="kpi-cell">
+                <div>
+                  <div className="kpi-label">U.S. Regional &amp; Minor Banks</div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                    Connected ACH accounts
+                  </div>
+                </div>
+                <div className="kpi-value">{linkedUsBanks.length} Linked</div>
               </div>
             </div>
 
@@ -1591,6 +2429,12 @@ export default function App() {
               </a>
               <a href="#cards" className="action-tile">
                 Manage Debit &amp; Credit Cards
+              </a>
+              <a href="#crypto" className="action-tile">
+                Cryptocurrency Wallet &amp; Trading
+              </a>
+              <a href="#us-banks" className="action-tile">
+                U.S. Minor &amp; Regional Banks (ACH)
               </a>
               <a href="#kyc" className="action-tile">
                 Identity Verification (KYC)
@@ -1696,8 +2540,7 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="send-pin">Transaction PIN</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="send-pin"
                       name="pin"
                       required
@@ -1946,7 +2789,10 @@ export default function App() {
                       <option value="sent">Sent</option>
                       <option value="received">Received</option>
                       <option value="deposit">Credits / Deposits</option>
+                      <option value="debit">Owner Debits</option>
                       <option value="card">Card Payments</option>
+                      <option value="crypto">Cryptocurrency</option>
+                      <option value="ach">U.S. Bank ACH</option>
                       <option value="transfer">Own transfers</option>
                     </select>
                   </div>
@@ -2022,7 +2868,7 @@ export default function App() {
                         <td>
                           <span
                             className={`status-text ${
-                              v.t.status === 'Flagged'
+                              v.t.status === 'Flagged' || v.t.status === 'Rejected'
                                 ? 'status-err'
                                 : v.t.status === 'Reversed'
                                 ? 'status-warn'
@@ -2061,7 +2907,47 @@ export default function App() {
           <section id="cards" className="page-card">
             <h2>Debit &amp; Credit Cards</h2>
 
-            <h3>Debit Card (Linked to Main Checking)</h3>
+            <div className="meta-line">
+              <span>
+                Debit Card:{' '}
+                <strong
+                  className={
+                    !isDebitIssued
+                      ? 'status-warn'
+                      : me.card.frozen
+                      ? 'status-err'
+                      : 'status-ok'
+                  }
+                >
+                  {!isDebitIssued
+                    ? 'Not Registered'
+                    : me.card.frozen
+                    ? `Frozen (**** ${me.card.last4})`
+                    : `Active (**** ${me.card.last4})`}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Credit Card:{' '}
+                <strong
+                  className={
+                    !isCreditIssued
+                      ? 'status-warn'
+                      : me.creditCard.frozen
+                      ? 'status-err'
+                      : 'status-ok'
+                  }
+                >
+                  {!isCreditIssued
+                    ? 'Not Registered'
+                    : me.creditCard.frozen
+                    ? `Frozen (**** ${me.creditCard.last4})`
+                    : `Active (**** ${me.creditCard.last4})`}
+                </strong>
+              </span>
+            </div>
+
+            <h3>Debit Card</h3>
             <div className="card-photo-frame" style={{ maxWidth: '460px', marginBottom: '1.5rem' }}>
               {!debitPhotoError ? (
                 <img
@@ -2074,99 +2960,202 @@ export default function App() {
                 <div className="card-photo-fallback">YourNextDoor Online Bank · Debit</div>
               )}
             </div>
-            <div className="debit-card-visual">
-              <div className="debit-card-top">
-                <strong>YourNextDoor Online Bank · Debit</strong>
-                <span>{me.card.frozen ? 'FROZEN' : 'ACTIVE'}</span>
-              </div>
-              <div className="debit-card-number">**** **** **** {me.card.last4}</div>
-              <div className="debit-card-meta">
-                <div>
-                  <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>CARD HOLDER</div>
-                  <div>{`${me.first} ${me.last}`.toUpperCase()}</div>
-                </div>
-                <div>
-                  <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>EXPIRES</div>
-                  <div className="font-mono-num">{me.card.exp}</div>
-                </div>
-                <div>
-                  <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>DAILY LIMIT</div>
-                  <div className="font-mono-num">{money(me.card.limit)}</div>
-                </div>
-              </div>
-            </div>
 
-            <form id="card-form" onSubmit={handleCardForm}>
-              <fieldset>
-                <legend>Debit Card Controls</legend>
-                <div className="inline-check">
-                  <input
-                    type="checkbox"
-                    id="card-online"
-                    checked={cardOnline}
-                    onChange={e => setCardOnline(e.target.checked)}
-                  />
-                  <label htmlFor="card-online">Allow online payments</label>
+            {!isDebitIssued ? (
+              <form id="register-debit-form" onSubmit={handleRegisterDebitCard}>
+                <fieldset>
+                  <legend>Register &amp; Activate Debit Card</legend>
+                  <p style={{ marginTop: 0, color: 'var(--muted)' }}>
+                    You do not have an active Debit Card yet. Register below to issue your card and
+                    link it directly to one of your bank accounts.
+                  </p>
+                  <div className="form-grid">
+                    <div className="form-row">
+                      <label htmlFor="reg-dc-holder">Cardholder name</label>
+                      <input
+                        id="reg-dc-holder"
+                        name="holder_name"
+                        defaultValue={`${me.first} ${me.last}`}
+                        required
+                      />
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="reg-dc-acct">Linked bank account</label>
+                      <select
+                        id="reg-dc-acct"
+                        name="linked_account"
+                        defaultValue={me.accounts[0]?.no}
+                      >
+                        {me.accounts.map(a => (
+                          <option key={a.no} value={a.no}>
+                            {a.name} ({a.no}) — {money(a.bal)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="reg-dc-limit">Daily spend limit (USD)</label>
+                      <input
+                        id="reg-dc-limit"
+                        name="daily_limit"
+                        type="number"
+                        min="100"
+                        max="25000"
+                        step="100"
+                        defaultValue="2000"
+                        required
+                      />
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="reg-dc-pin">Confirm 4-digit PIN</label>
+                      <PasswordInput
+                        id="reg-dc-pin"
+                        name="pin"
+                        inputMode="numeric"
+                        pattern="[0-9]{4}"
+                        maxLength={4}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="inline-check">
+                    <input type="checkbox" id="reg-dc-online" name="online" defaultChecked />
+                    <label htmlFor="reg-dc-online">Allow online payments</label>
+                  </div>
+                  <div className="inline-check">
+                    <input type="checkbox" id="reg-dc-intl" name="intl" />
+                    <label htmlFor="reg-dc-intl">Allow international payments</label>
+                  </div>
+                  <button type="submit">Register &amp; Activate Debit Card</button>
+                </fieldset>
+              </form>
+            ) : (
+              <>
+                <div className="debit-card-visual">
+                  <div className="debit-card-top">
+                    <strong>YourNextDoor Online Bank · Debit</strong>
+                    <span>{me.card.frozen ? 'FROZEN' : 'ACTIVE'}</span>
+                  </div>
+                  <div className="debit-card-number">**** **** **** {me.card.last4}</div>
+                  <div className="debit-card-meta">
+                    <div>
+                      <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>CARD HOLDER</div>
+                      <div>{(me.card.holderName || `${me.first} ${me.last}`).toUpperCase()}</div>
+                    </div>
+                    <div>
+                      <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>EXPIRES</div>
+                      <div className="font-mono-num">{me.card.exp}</div>
+                    </div>
+                    <div>
+                      <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>DAILY LIMIT</div>
+                      <div className="font-mono-num">{money(me.card.limit)}</div>
+                    </div>
+                  </div>
                 </div>
-                <div className="inline-check">
-                  <input
-                    type="checkbox"
-                    id="card-intl"
-                    checked={cardIntl}
-                    onChange={e => setCardIntl(e.target.checked)}
-                  />
-                  <label htmlFor="card-intl">Allow international use</label>
-                </div>
-                <div className="form-row" style={{ maxWidth: '300px', marginTop: '0.75rem' }}>
-                  <label htmlFor="card-limit">Daily spend limit (USD)</label>
-                  <input
-                    type="number"
-                    id="card-limit"
-                    min="0"
-                    step="100"
-                    value={cardLimit}
-                    onChange={e => setCardLimit(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                  <button type="submit" name="action" value="save">
-                    Save Debit Controls
-                  </button>
-                  <button
-                    type="submit"
-                    name="action"
-                    value="freeze"
-                    className={me.card.frozen ? 'btn-secondary' : 'btn-danger'}
-                  >
-                    {me.card.frozen ? 'Unfreeze Debit Card' : 'Freeze Debit Card'}
-                  </button>
-                </div>
-              </fieldset>
-            </form>
 
-            <form onSubmit={handleDebitPurchase}>
-              <fieldset>
-                <legend>Debit Card Payment</legend>
-                <div className="form-grid">
-                  <div className="form-row">
-                    <label htmlFor="dc-merchant">Merchant / description</label>
-                    <input id="dc-merchant" name="merchant" required placeholder="e.g. Grocery Market" />
-                  </div>
-                  <div className="form-row">
-                    <label htmlFor="dc-amount">Amount (USD)</label>
-                    <input
-                      id="dc-amount"
-                      name="amount"
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      required
-                    />
-                  </div>
-                </div>
-                <button type="submit">Charge Debit Card</button>
-              </fieldset>
-            </form>
+                <form id="card-form" onSubmit={handleCardForm}>
+                  <fieldset>
+                    <legend>Debit Card Controls</legend>
+                    <div className="form-grid">
+                      <div className="form-row">
+                        <label htmlFor="card-linked-acct">Linked bank account</label>
+                        <select
+                          id="card-linked-acct"
+                          value={cardLinkedAcct}
+                          onChange={e => setCardLinkedAcct(e.target.value)}
+                        >
+                          {me.accounts.map(a => (
+                            <option key={a.no} value={a.no}>
+                              {a.name} ({a.no}) — {money(a.bal)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="form-row">
+                        <label htmlFor="card-limit">Daily spend limit (USD)</label>
+                        <input
+                          type="number"
+                          id="card-limit"
+                          min="0"
+                          max="25000"
+                          step="100"
+                          value={cardLimit}
+                          onChange={e => setCardLimit(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="inline-check">
+                      <input
+                        type="checkbox"
+                        id="card-online"
+                        checked={cardOnline}
+                        onChange={e => setCardOnline(e.target.checked)}
+                      />
+                      <label htmlFor="card-online">Allow online payments</label>
+                    </div>
+                    <div className="inline-check">
+                      <input
+                        type="checkbox"
+                        id="card-intl"
+                        checked={cardIntl}
+                        onChange={e => setCardIntl(e.target.checked)}
+                      />
+                      <label htmlFor="card-intl">Allow international use</label>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '1rem' }}>
+                      <button type="submit" name="action" value="save">
+                        Save Debit Controls
+                      </button>
+                      <button
+                        type="submit"
+                        name="action"
+                        value="freeze"
+                        className={me.card.frozen ? 'btn-secondary' : 'btn-danger'}
+                      >
+                        {me.card.frozen ? 'Unfreeze Debit Card' : 'Freeze Debit Card'}
+                      </button>
+                    </div>
+                  </fieldset>
+                </form>
+
+                <form onSubmit={handleDebitPurchase}>
+                  <fieldset>
+                    <legend>Debit Card Payment</legend>
+                    <div className="form-grid">
+                      <div className="form-row">
+                        <label htmlFor="dc-merchant">Merchant / description</label>
+                        <input
+                          id="dc-merchant"
+                          name="merchant"
+                          required
+                          placeholder="e.g. Grocery Market"
+                        />
+                      </div>
+                      <div className="form-row">
+                        <label htmlFor="dc-channel">Purchase type</label>
+                        <select id="dc-channel" name="channel" defaultValue="in_store">
+                          <option value="in_store">In-Store POS</option>
+                          <option value="online">Online Purchase</option>
+                          <option value="international">International Purchase</option>
+                        </select>
+                      </div>
+                      <div className="form-row">
+                        <label htmlFor="dc-amount">Amount (USD)</label>
+                        <input
+                          id="dc-amount"
+                          name="amount"
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <button type="submit">Charge Debit Card</button>
+                  </fieldset>
+                </form>
+              </>
+            )}
 
             <hr style={{ margin: '2.75rem 0' }} />
 
@@ -2183,132 +3172,796 @@ export default function App() {
                 <div className="card-photo-fallback">YourNextDoor Online Bank · Credit</div>
               )}
             </div>
-            <div
-              className="debit-card-visual"
-              style={{
-                background: 'linear-gradient(135deg, #041029 0%, #0b2a66 55%, #1d4ed8 100%)',
-              }}
-            >
-              <div className="debit-card-top">
-                <strong>YourNextDoor Online Bank · Credit</strong>
-                <span>{me.creditCard.frozen ? 'FROZEN' : 'ACTIVE'}</span>
-              </div>
-              <div className="debit-card-number">**** **** **** {me.creditCard.last4}</div>
-              <div className="debit-card-meta">
-                <div>
-                  <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>CARD HOLDER</div>
-                  <div>{`${me.first} ${me.last}`.toUpperCase()}</div>
+
+            {!isCreditIssued ? (
+              <form id="register-credit-form" onSubmit={handleRegisterCreditCard}>
+                <fieldset>
+                  <legend>Register &amp; Activate Credit Card</legend>
+                  <p style={{ marginTop: 0, color: 'var(--muted)' }}>
+                    You do not have an active Credit Card yet. Register below to open your
+                    revolving credit line.
+                  </p>
+                  <div className="form-grid">
+                    <div className="form-row">
+                      <label htmlFor="reg-cc-holder">Cardholder name</label>
+                      <input
+                        id="reg-cc-holder"
+                        name="holder_name"
+                        defaultValue={`${me.first} ${me.last}`}
+                        required
+                      />
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="reg-cc-tier">Card tier</label>
+                      <select id="reg-cc-tier" name="tier" defaultValue="Standard Blue">
+                        <option value="Standard Blue">Standard Blue (up to $10,000 limit)</option>
+                        <option value="Platinum Blue">Platinum Blue (up to $25,000 limit)</option>
+                      </select>
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="reg-cc-limit">Requested credit limit (USD)</label>
+                      <input
+                        id="reg-cc-limit"
+                        name="requested_limit"
+                        type="number"
+                        min="500"
+                        max="25000"
+                        step="100"
+                        defaultValue={me.creditCard.limit > 0 ? String(me.creditCard.limit) : '2500'}
+                        required
+                      />
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="reg-cc-pin">Confirm 4-digit PIN</label>
+                      <PasswordInput
+                        id="reg-cc-pin"
+                        name="pin"
+                        inputMode="numeric"
+                        pattern="[0-9]{4}"
+                        maxLength={4}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="inline-check">
+                    <input type="checkbox" id="reg-cc-online" name="online" defaultChecked />
+                    <label htmlFor="reg-cc-online">Allow online purchases</label>
+                  </div>
+                  <div className="inline-check">
+                    <input type="checkbox" id="reg-cc-intl" name="intl" />
+                    <label htmlFor="reg-cc-intl">Allow international purchases</label>
+                  </div>
+                  <button type="submit">Register &amp; Activate Credit Card</button>
+                </fieldset>
+              </form>
+            ) : (
+              <>
+                <div
+                  className="debit-card-visual"
+                  style={{
+                    background: 'linear-gradient(135deg, #041029 0%, #0b2a66 55%, #1d4ed8 100%)',
+                  }}
+                >
+                  <div className="debit-card-top">
+                    <strong>
+                      YourNextDoor Online Bank · {me.creditCard.tier || 'Credit'}
+                    </strong>
+                    <span>{me.creditCard.frozen ? 'FROZEN' : 'ACTIVE'}</span>
+                  </div>
+                  <div className="debit-card-number">**** **** **** {me.creditCard.last4}</div>
+                  <div className="debit-card-meta">
+                    <div>
+                      <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>CARD HOLDER</div>
+                      <div>
+                        {(me.creditCard.holderName || `${me.first} ${me.last}`).toUpperCase()}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>EXPIRES</div>
+                      <div className="font-mono-num">{me.creditCard.exp}</div>
+                    </div>
+                    <div>
+                      <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>AVAILABLE</div>
+                      <div className="font-mono-num">{money(creditAvail)}</div>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>EXPIRES</div>
-                  <div className="font-mono-num">{me.creditCard.exp}</div>
+
+                <div className="kpi-strip">
+                  <div className="kpi-cell">
+                    <div className="kpi-label">Credit Limit</div>
+                    <div className="kpi-value">{money(me.creditCard.limit)}</div>
+                  </div>
+                  <div className="kpi-cell">
+                    <div className="kpi-label">Current Credit Balance</div>
+                    <div className="kpi-value">{money(me.creditCard.balance)}</div>
+                  </div>
+                  <div className="kpi-cell">
+                    <div className="kpi-label">Available Credit</div>
+                    <div className="kpi-value">{money(creditAvail)}</div>
+                  </div>
                 </div>
-                <div>
-                  <div style={{ color: '#9ec0ff', fontSize: '0.72rem' }}>AVAILABLE</div>
-                  <div className="font-mono-num">{money(creditAvail)}</div>
-                </div>
-              </div>
-            </div>
+
+                <form onSubmit={handleCreditCardControls}>
+                  <fieldset>
+                    <legend>Credit Card Controls</legend>
+                    <div className="inline-check">
+                      <input
+                        type="checkbox"
+                        id="cc-online"
+                        checked={creditOnline}
+                        onChange={e => setCreditOnline(e.target.checked)}
+                      />
+                      <label htmlFor="cc-online">Allow online purchases</label>
+                    </div>
+                    <div className="inline-check">
+                      <input
+                        type="checkbox"
+                        id="cc-intl"
+                        checked={creditIntl}
+                        onChange={e => setCreditIntl(e.target.checked)}
+                      />
+                      <label htmlFor="cc-intl">Allow international purchases</label>
+                    </div>
+                    <div
+                      style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '1rem' }}
+                    >
+                      <button type="submit" name="action" value="save">
+                        Save Credit Controls
+                      </button>
+                      <button
+                        type="submit"
+                        name="action"
+                        value="freeze"
+                        className={me.creditCard.frozen ? 'btn-secondary' : 'btn-danger'}
+                      >
+                        {me.creditCard.frozen ? 'Unfreeze Credit Card' : 'Freeze Credit Card'}
+                      </button>
+                    </div>
+                  </fieldset>
+                </form>
+
+                <form onSubmit={handleCreditPurchase}>
+                  <fieldset>
+                    <legend>Credit Card Purchase</legend>
+                    <div className="form-grid">
+                      <div className="form-row">
+                        <label htmlFor="cc-merchant">Merchant / description</label>
+                        <input
+                          id="cc-merchant"
+                          name="merchant"
+                          required
+                          placeholder="e.g. Airline Booking"
+                        />
+                      </div>
+                      <div className="form-row">
+                        <label htmlFor="cc-channel">Purchase type</label>
+                        <select id="cc-channel" name="channel" defaultValue="in_store">
+                          <option value="in_store">In-Store POS</option>
+                          <option value="online">Online Purchase</option>
+                          <option value="international">International Purchase</option>
+                        </select>
+                      </div>
+                      <div className="form-row">
+                        <label htmlFor="cc-amount">Amount (USD)</label>
+                        <input
+                          id="cc-amount"
+                          name="amount"
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <button type="submit">Charge Credit Card</button>
+                  </fieldset>
+                </form>
+
+                <form onSubmit={handlePayCreditCard}>
+                  <fieldset>
+                    <legend>Pay Credit Card Balance</legend>
+                    <div className="form-grid">
+                      <div className="form-row">
+                        <label htmlFor="cc-pay-from">Pay from account</label>
+                        <select
+                          id="cc-pay-from"
+                          name="from_account"
+                          value={creditPayFrom}
+                          onChange={e => setCreditPayFrom(e.target.value)}
+                        >
+                          {me.accounts.map(a => (
+                            <option key={a.no} value={a.no}>
+                              {a.name} ({a.no}) — {money(a.bal)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="form-row">
+                        <label htmlFor="cc-pay-amount">Payment amount (USD)</label>
+                        <input
+                          id="cc-pay-amount"
+                          name="amount"
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          max={me.creditCard.balance > 0 ? me.creditCard.balance : undefined}
+                          value={creditPayAmt}
+                          onChange={e => setCreditPayAmt(e.target.value)}
+                          placeholder={
+                            me.creditCard.balance > 0 ? String(me.creditCard.balance) : '0.00'
+                          }
+                          required
+                        />
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                      <button type="submit" disabled={me.creditCard.balance <= 0}>
+                        Pay Credit Card
+                      </button>
+                      {me.creditCard.balance > 0 && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => setCreditPayAmt(String(me.creditCard.balance))}
+                        >
+                          Fill Full Balance ({money(me.creditCard.balance)})
+                        </button>
+                      )}
+                    </div>
+                  </fieldset>
+                </form>
+              </>
+            )}
+          </section>
+        )}
+
+        {/* ================= CRYPTOCURRENCY WALLET & TRADING ================= */}
+        {route === 'crypto' && me && (
+          <section id="crypto" className="page-card">
+            <h2>Cryptocurrency Wallet &amp; Trading</h2>
 
             <div className="kpi-strip">
               <div className="kpi-cell">
-                <div className="kpi-label">Credit Limit</div>
-                <div className="kpi-value">{money(me.creditCard.limit)}</div>
-              </div>
-              <div className="kpi-cell">
-                <div className="kpi-label">Current Credit Balance</div>
-                <div className="kpi-value">{money(me.creditCard.balance)}</div>
-              </div>
-              <div className="kpi-cell">
-                <div className="kpi-label">Available Credit</div>
-                <div className="kpi-value">{money(creditAvail)}</div>
+                <div>
+                  <div className="kpi-label">Total Crypto Portfolio Value (USD)</div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                    Valued across Bitcoin, Ethereum, USDC, Solana, Litecoin &amp; XRP
+                  </div>
+                </div>
+                <div className="kpi-value">{money(cryptoPortfolioUsd)}</div>
               </div>
             </div>
 
-            <form onSubmit={handleCreditCardControls}>
-              <fieldset>
-                <legend>Credit Card Controls</legend>
-                <div className="inline-check">
-                  <input
-                    type="checkbox"
-                    id="cc-online"
-                    checked={creditOnline}
-                    onChange={e => setCreditOnline(e.target.checked)}
-                  />
-                  <label htmlFor="cc-online">Allow online purchases</label>
-                </div>
-                <div className="inline-check">
-                  <input
-                    type="checkbox"
-                    id="cc-intl"
-                    checked={creditIntl}
-                    onChange={e => setCreditIntl(e.target.checked)}
-                  />
-                  <label htmlFor="cc-intl">Allow international purchases</label>
-                </div>
-                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '1rem' }}>
-                  <button type="submit" name="action" value="save">
-                    Save Credit Controls
-                  </button>
-                  <button
-                    type="submit"
-                    name="action"
-                    value="freeze"
-                    className={me.creditCard.frozen ? 'btn-secondary' : 'btn-danger'}
-                  >
-                    {me.creditCard.frozen ? 'Unfreeze Credit Card' : 'Freeze Credit Card'}
-                  </button>
-                </div>
-              </fieldset>
-            </form>
+            <div className="table-wrap">
+              <table>
+                <caption>Supported Cryptocurrency Markets &amp; Your Holdings</caption>
+                <thead>
+                  <tr>
+                    <th>Asset</th>
+                    <th>Network</th>
+                    <th style={{ textAlign: 'right' }}>Market Price</th>
+                    <th style={{ textAlign: 'right' }}>24h</th>
+                    <th style={{ textAlign: 'right' }}>Your Balance</th>
+                    <th style={{ textAlign: 'right' }}>USD Value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cryptoRates.map(asset => {
+                    const qty = me.cryptoWallets?.[asset.symbol] || 0;
+                    const usdVal = r2(qty * asset.priceUsd);
+                    return (
+                      <tr key={asset.symbol}>
+                        <td>
+                          <strong>
+                            {asset.name} ({asset.symbol})
+                          </strong>
+                        </td>
+                        <td>{asset.network}</td>
+                        <td className="num-cell">{money(asset.priceUsd)}</td>
+                        <td className="num-cell">
+                          <span
+                            className={`status-text ${
+                              asset.change24h > 0
+                                ? 'status-ok'
+                                : asset.change24h < 0
+                                ? 'status-err'
+                                : 'status-muted'
+                            }`}
+                          >
+                            {asset.change24h > 0 ? '+' : ''}
+                            {asset.change24h.toFixed(1)}%
+                          </span>
+                        </td>
+                        <td className="num-cell">
+                          {qty > 0 ? qty.toFixed(6) : '0.000000'} {asset.symbol}
+                        </td>
+                        <td className="bal-bold-cell">{money(usdVal)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
 
-            <form onSubmit={handleCreditPurchase}>
+            <form id="crypto-buy-form" onSubmit={handleCryptoBuy}>
               <fieldset>
-                <legend>Credit Card Purchase</legend>
+                <legend>Buy Cryptocurrency (From Bank Balance)</legend>
                 <div className="form-grid">
                   <div className="form-row">
-                    <label htmlFor="cc-merchant">Merchant / description</label>
-                    <input id="cc-merchant" name="merchant" required placeholder="e.g. Airline Booking" />
+                    <label htmlFor="cb-symbol">Cryptocurrency</label>
+                    <select
+                      id="cb-symbol"
+                      value={cryptoBuySymbol}
+                      onChange={e => setCryptoBuySymbol(e.target.value as CryptoSymbol)}
+                    >
+                      {cryptoRates.map(a => (
+                        <option key={a.symbol} value={a.symbol}>
+                          {a.name} ({a.symbol}) — {money(a.priceUsd)}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="form-row">
-                    <label htmlFor="cc-amount">Amount (USD)</label>
+                    <label htmlFor="cb-from">Pay from account</label>
+                    <select
+                      id="cb-from"
+                      value={cryptoBuyFrom}
+                      onChange={e => setCryptoBuyFrom(e.target.value)}
+                    >
+                      {me.accounts.map(a => (
+                        <option key={a.no} value={a.no}>
+                          {a.name} ({a.no}) — {money(a.bal)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="cb-amount">Amount to spend (USD)</label>
                     <input
-                      id="cc-amount"
-                      name="amount"
+                      id="cb-amount"
+                      name="amount_usd"
                       type="number"
-                      min="0.01"
+                      min="1"
                       step="0.01"
+                      placeholder="100.00"
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="cb-pin">4-digit transaction PIN</label>
+                    <PasswordInput
+                      id="cb-pin"
+                      name="pin"
+                      inputMode="numeric"
+                      pattern="[0-9]{4}"
+                      maxLength={4}
                       required
                     />
                   </div>
                 </div>
-                <button type="submit">Charge Credit Card</button>
+                <button type="submit" disabled={cryptoBusy}>
+                  Buy {cryptoBuySymbol}
+                </button>
               </fieldset>
             </form>
 
-            <form onSubmit={handlePayCreditCard}>
+            <form id="crypto-sell-form" onSubmit={handleCryptoSell}>
               <fieldset>
-                <legend>Pay Credit Card Balance (From Main Checking)</legend>
+                <legend>Sell Cryptocurrency (Deposit to Bank Account)</legend>
                 <div className="form-grid">
                   <div className="form-row">
-                    <label htmlFor="cc-pay-amount">Payment amount (USD)</label>
-                    <input
-                      id="cc-pay-amount"
-                      name="amount"
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      max={me.creditCard.balance > 0 ? me.creditCard.balance : undefined}
-                      placeholder={
-                        me.creditCard.balance > 0 ? String(me.creditCard.balance) : '0.00'
-                      }
+                    <label htmlFor="cs-symbol">Cryptocurrency to sell</label>
+                    <select
+                      id="cs-symbol"
+                      value={cryptoSellSymbol}
+                      onChange={e => setCryptoSellSymbol(e.target.value as CryptoSymbol)}
+                    >
+                      {cryptoRates.map(a => {
+                        const held = me.cryptoWallets?.[a.symbol] || 0;
+                        return (
+                          <option key={a.symbol} value={a.symbol}>
+                            {a.name} ({a.symbol}) · Holding {held.toFixed(6)}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="cs-to">Deposit proceeds to</label>
+                    <select
+                      id="cs-to"
+                      value={cryptoSellTo}
+                      onChange={e => setCryptoSellTo(e.target.value)}
+                    >
+                      {me.accounts.map(a => (
+                        <option key={a.no} value={a.no}>
+                          {a.name} ({a.no}) — {money(a.bal)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="cs-qty">Quantity ({cryptoSellSymbol})</label>
+                    <div className="inline-action-row">
+                      <input
+                        id="cs-qty"
+                        name="amount_coin"
+                        type="number"
+                        min="0.000001"
+                        step="0.000001"
+                        value={cryptoSellAmt}
+                        onChange={e => setCryptoSellAmt(e.target.value)}
+                        placeholder="0.010000"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() =>
+                          setCryptoSellAmt(String(me.cryptoWallets?.[cryptoSellSymbol] || 0))
+                        }
+                      >
+                        Sell Max
+                      </button>
+                    </div>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="cs-pin">4-digit transaction PIN</label>
+                    <PasswordInput
+                      id="cs-pin"
+                      name="pin"
+                      inputMode="numeric"
+                      pattern="[0-9]{4}"
+                      maxLength={4}
                       required
                     />
                   </div>
                 </div>
-                <button type="submit">Pay Credit Card</button>
+                <button type="submit" disabled={cryptoBusy}>
+                  Sell {cryptoSellSymbol} for USD
+                </button>
               </fieldset>
             </form>
+
+            <form id="crypto-send-form" onSubmit={handleCryptoSend}>
+              <fieldset>
+                <legend>Send Cryptocurrency (Wallet or Customer Email/Account)</legend>
+                <div className="form-grid">
+                  <div className="form-row">
+                    <label htmlFor="ct-symbol">Cryptocurrency</label>
+                    <select
+                      id="ct-symbol"
+                      value={cryptoSendSymbol}
+                      onChange={e => setCryptoSendSymbol(e.target.value as CryptoSymbol)}
+                    >
+                      {cryptoRates.map(a => {
+                        const held = me.cryptoWallets?.[a.symbol] || 0;
+                        return (
+                          <option key={a.symbol} value={a.symbol}>
+                            {a.name} ({a.symbol}) · Available {held.toFixed(6)}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="ct-dest">
+                      Destination wallet address, customer email, or account #
+                    </label>
+                    <input
+                      id="ct-dest"
+                      name="destination"
+                      placeholder="e.g. bc1q... or recipient@email.com"
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="ct-qty">Quantity ({cryptoSendSymbol})</label>
+                    <input
+                      id="ct-qty"
+                      name="amount_coin"
+                      type="number"
+                      min="0.000001"
+                      step="0.000001"
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="ct-pin">4-digit transaction PIN</label>
+                    <PasswordInput
+                      id="ct-pin"
+                      name="pin"
+                      inputMode="numeric"
+                      pattern="[0-9]{4}"
+                      maxLength={4}
+                      required
+                    />
+                  </div>
+                </div>
+                <button type="submit" disabled={cryptoBusy}>
+                  Send {cryptoSendSymbol}
+                </button>
+              </fieldset>
+            </form>
+          </section>
+        )}
+
+        {/* ================= U.S. MINOR & REGIONAL BANKS (ACH) ================= */}
+        {route === 'us-banks' && me && (
+          <section id="us-banks" className="page-card">
+            <h2>U.S. Minor &amp; Regional Banks (ACH Network)</h2>
+
+            <div className="notice-box">
+              Connect accounts from U.S. community banks, regional banks, online minor banks, and
+              credit unions using their 9-digit ABA routing number to send Standard or Same-Day ACH
+              transfers.
+            </div>
+
+            <h3>U.S. Minor &amp; Regional Bank Directory</h3>
+            <div className="form-row" style={{ maxWidth: '420px' }}>
+              <label htmlFor="usb-search">Search U.S. banks or ABA routing numbers</label>
+              <input
+                id="usb-search"
+                type="search"
+                placeholder="Bank name, city, state, or ABA routing..."
+                value={usBankSearch}
+                onChange={e => setUsBankSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Bank Name</th>
+                    <th>Category</th>
+                    <th>City, State</th>
+                    <th>ABA Routing</th>
+                    <th>Select</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUsBanks.length ? (
+                    filteredUsBanks.map(b => (
+                      <tr key={b.id}>
+                        <td>
+                          <strong>{b.name}</strong>
+                        </td>
+                        <td>{b.category}</td>
+                        <td>{b.cityState}</td>
+                        <td className="font-mono-num">{b.routing}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => handleSelectUsBankChoice(b.id)}
+                          >
+                            Select Bank
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5} className="empty-cell">
+                        No U.S. banks match that search. You can enter any custom U.S. bank below.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <form id="link-us-bank-form" onSubmit={handleLinkUsBank}>
+              <fieldset>
+                <legend>Link a U.S. Minor / Regional Bank Account</legend>
+                <div className="form-grid">
+                  <div className="form-row">
+                    <label htmlFor="usb-choice">Select from U.S. bank directory</label>
+                    <select
+                      id="usb-choice"
+                      value={usBankDirectoryChoice}
+                      onChange={e => handleSelectUsBankChoice(e.target.value)}
+                    >
+                      {US_MINOR_BANKS.map(b => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({b.cityState}) — ABA {b.routing}
+                        </option>
+                      ))}
+                      <option value="custom">Other U.S. Minor / Community Bank (Custom)</option>
+                    </select>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="usb-name">Bank name</label>
+                    <input
+                      id="usb-name"
+                      name="bank_name"
+                      value={usBankName}
+                      onChange={e => setUsBankName(e.target.value)}
+                      placeholder="e.g. Frost Community Bank"
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="usb-routing">9-digit U.S. ABA routing number</label>
+                    <input
+                      id="usb-routing"
+                      name="routing_number"
+                      value={usBankRouting}
+                      onChange={e => setUsBankRouting(e.target.value.replace(/\D/g, '').slice(0, 9))}
+                      inputMode="numeric"
+                      pattern="[0-9]{9}"
+                      maxLength={9}
+                      placeholder="9 digits"
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="usb-city">City &amp; State</label>
+                    <input
+                      id="usb-city"
+                      name="city_state"
+                      value={usBankCityState}
+                      onChange={e => setUsBankCityState(e.target.value)}
+                      placeholder="e.g. San Antonio, TX"
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="usb-acct-type">External account type</label>
+                    <select id="usb-acct-type" name="account_type" defaultValue="checking">
+                      <option value="checking">Checking</option>
+                      <option value="savings">Savings</option>
+                    </select>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="usb-holder">Account holder name</label>
+                    <input
+                      id="usb-holder"
+                      name="holder_name"
+                      defaultValue={`${me.first} ${me.last}`}
+                      required
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="usb-acct-no">External bank account number (4–17 digits)</label>
+                    <input
+                      id="usb-acct-no"
+                      name="account_number"
+                      inputMode="numeric"
+                      pattern="[0-9]{4,17}"
+                      maxLength={17}
+                      placeholder="Stored securely by last 4 digits"
+                      required
+                    />
+                  </div>
+                </div>
+                <button type="submit" disabled={usBankBusy}>
+                  Link U.S. Bank Account
+                </button>
+              </fieldset>
+            </form>
+
+            <h3>Your Linked U.S. Bank Accounts</h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Bank Name</th>
+                    <th>City / State</th>
+                    <th>ABA Routing</th>
+                    <th>Account</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {linkedUsBanks.length ? (
+                    linkedUsBanks.map(b => (
+                      <tr key={b.id}>
+                        <td>
+                          <strong>{b.bankName}</strong>
+                        </td>
+                        <td>{b.cityState}</td>
+                        <td className="font-mono-num">{b.routingNumber}</td>
+                        <td>
+                          {cap(b.accountType)} · ****{b.accountLast4}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-danger btn-sm"
+                            disabled={usBankBusy}
+                            onClick={() => handleUnlinkUsBank(b.id, b.bankName)}
+                          >
+                            Unlink
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5} className="empty-cell">
+                        No U.S. minor or regional banks linked yet. Link one using the form above.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {linkedUsBanks.length > 0 && (
+              <form id="us-bank-transfer-form" onSubmit={handleUsBankTransfer}>
+                <fieldset>
+                  <legend>Send ACH Transfer to Linked U.S. Bank</legend>
+                  <div className="form-grid">
+                    <div className="form-row">
+                      <label htmlFor="ach-from">From YourNextDoor account</label>
+                      <select
+                        id="ach-from"
+                        value={usTransferFrom}
+                        onChange={e => setUsTransferFrom(e.target.value)}
+                      >
+                        {me.accounts.map(a => (
+                          <option key={a.no} value={a.no}>
+                            {a.name} ({a.no}) — {money(a.bal)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="ach-bank">Destination U.S. bank</label>
+                      <select
+                        id="ach-bank"
+                        value={usTransferBankId}
+                        onChange={e => setUsTransferBankId(e.target.value)}
+                      >
+                        {linkedUsBanks.map(b => (
+                          <option key={b.id} value={b.id}>
+                            {b.bankName} ({cap(b.accountType)} ****{b.accountLast4})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="ach-speed">ACH Settlement Speed</label>
+                      <select id="ach-speed" name="speed" defaultValue="standard">
+                        <option value="standard">Standard ACH (1–2 Business Days)</option>
+                        <option value="same_day">Same-Day ACH</option>
+                      </select>
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="ach-amount">Amount (USD)</label>
+                      <input
+                        id="ach-amount"
+                        name="amount"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        required
+                      />
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="ach-memo">Memo (optional)</label>
+                      <input id="ach-memo" name="memo" maxLength={60} placeholder="e.g. Monthly transfer" />
+                    </div>
+                    <div className="form-row">
+                      <label htmlFor="ach-pin">4-digit transaction PIN</label>
+                      <PasswordInput
+                        id="ach-pin"
+                        name="pin"
+                        inputMode="numeric"
+                        pattern="[0-9]{4}"
+                        maxLength={4}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" disabled={usBankBusy}>
+                    Send ACH Transfer
+                  </button>
+                </fieldset>
+              </form>
+            )}
           </section>
         )}
 
@@ -2317,6 +3970,8 @@ export default function App() {
           <KycSection
             me={me}
             userToken={userToken}
+            emailServiceStatus={emailServiceStatus}
+            onRefreshEmailStatus={refreshEmailServiceStatus}
             onSessionUpdate={applyCustomerSession}
             toast={toast}
           />
@@ -2363,14 +4018,31 @@ export default function App() {
               </fieldset>
             </form>
 
+            <EmailVerificationBox
+              mode="profile"
+              email={me.email}
+              verified={Boolean(me.emailVerified)}
+              verifiedAt={me.emailVerifiedAt}
+              emailServiceStatus={emailServiceStatus}
+              code={profVerifyCode}
+              onCodeChange={setProfVerifyCode}
+              codeSentTo={emailCodeSentTo}
+              busy={emailVerifyBusy}
+              onSendCode={() => handleSendVerificationEmail(me.email)}
+              onVerifyCode={() => handleVerifyEmailCode(me.email, profVerifyCode, 'profile')}
+              onRefreshStatus={() => {
+                refreshEmailServiceStatus();
+                toast('Email verification service status checked.');
+              }}
+            />
+
             <form id="password-form" onSubmit={handlePasswordForm}>
               <fieldset>
                 <legend>Change Password</legend>
                 <div className="form-grid">
                   <div className="form-row">
                     <label htmlFor="pw-current">Current password</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="pw-current"
                       name="current_password"
                       required
@@ -2379,8 +4051,7 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="pw-new">New password (8+ characters)</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="pw-new"
                       name="new_password"
                       required
@@ -2390,8 +4061,7 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="pw-confirm">Confirm new password</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="pw-confirm"
                       name="confirm_password"
                       required
@@ -2428,6 +4098,76 @@ export default function App() {
                 <button type="submit">Save Preferences</button>
               </fieldset>
             </form>
+
+            <div className="sub-panel" aria-labelledby="theme-heading">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                  marginBottom: '0.45rem',
+                }}
+              >
+                <strong id="theme-heading" style={{ fontSize: '1rem' }}>
+                  Appearance &amp; Theme
+                </strong>
+                <span className="status-text status-ok">
+                  {themeMode === 'light'
+                    ? 'Light Mode (Forced)'
+                    : themeMode === 'dark'
+                    ? 'Dark Mode (Forced)'
+                    : `System Default (${systemPrefersDark ? 'Dark' : 'Light'})`}
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--muted)' }}>
+                Force Light or Dark mode to override your device&apos;s system appearance setting,
+                or follow your system automatically.
+              </p>
+
+              <div className="theme-switcher-grid" role="radiogroup" aria-label="Color theme mode">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={themeMode === 'light'}
+                  className={`theme-option-btn ${themeMode === 'light' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setThemeMode('light');
+                    toast('Light mode enabled (overriding system theme).');
+                  }}
+                >
+                  <Sun size={18} aria-hidden="true" />
+                  <span>Light Mode</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={themeMode === 'dark'}
+                  className={`theme-option-btn ${themeMode === 'dark' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setThemeMode('dark');
+                    toast('Dark mode enabled (overriding system theme).');
+                  }}
+                >
+                  <Moon size={18} aria-hidden="true" />
+                  <span>Dark Mode</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={themeMode === 'system'}
+                  className={`theme-option-btn ${themeMode === 'system' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setThemeMode('system');
+                    toast(`Following system theme (${systemPrefersDark ? 'Dark' : 'Light'}).`);
+                  }}
+                >
+                  <Monitor size={18} aria-hidden="true" />
+                  <span>System Default</span>
+                </button>
+              </div>
+            </div>
 
             <form id="delete-form" onSubmit={handleDeleteAccount}>
               <fieldset>
@@ -2529,8 +4269,7 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="setup-owner-pass">Choose owner password (8+ characters)</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="setup-owner-pass"
                       name="owner_password"
                       minLength={8}
@@ -2573,8 +4312,7 @@ export default function App() {
                   </div>
                   <div className="form-row">
                     <label htmlFor="owner-pass">Owner password</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       id="owner-pass"
                       name="owner_password"
                       required
@@ -2654,23 +4392,42 @@ export default function App() {
             <pre>{modal.message}</pre>
             {modal.kind === 'prompt' && (
               <div className="form-row">
-                <input
-                  type={modal.inputType || 'password'}
-                  inputMode={modal.inputType === 'text' ? 'text' : 'numeric'}
-                  maxLength={modal.inputType === 'text' ? 120 : 4}
-                  autoFocus
-                  value={modal.inputValue ?? ''}
-                  onChange={e =>
-                    setModal(prev => (prev ? { ...prev, inputValue: e.target.value } : null))
-                  }
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      const val = modal.inputValue ?? '';
-                      setModal(null);
-                      modal.resolve(val);
+                {modal.inputType === 'text' ? (
+                  <input
+                    type="text"
+                    inputMode="text"
+                    maxLength={120}
+                    autoFocus
+                    value={modal.inputValue ?? ''}
+                    onChange={e =>
+                      setModal(prev => (prev ? { ...prev, inputValue: e.target.value } : null))
                     }
-                  }}
-                />
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        const val = modal.inputValue ?? '';
+                        setModal(null);
+                        modal.resolve(val);
+                      }
+                    }}
+                  />
+                ) : (
+                  <PasswordInput
+                    inputMode="numeric"
+                    maxLength={4}
+                    autoFocus
+                    value={modal.inputValue ?? ''}
+                    onChange={e =>
+                      setModal(prev => (prev ? { ...prev, inputValue: e.target.value } : null))
+                    }
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        const val = modal.inputValue ?? '';
+                        setModal(null);
+                        modal.resolve(val);
+                      }
+                    }}
+                  />
+                )}
               </div>
             )}
             <div className="db-modal-actions">
