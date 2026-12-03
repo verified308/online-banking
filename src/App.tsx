@@ -1357,7 +1357,7 @@ export default function App() {
   return (
     <>
       <div className="demo-strip">
-        <strong>PRACTICE BANKING PROJECT:</strong> YourNextDoor Online Bank is an educational web
+        <strong>PRACTICE BANKING PROJECT:</strong> Chase Online Premium Banking is an educational web
         project for learning online banking design — not a real bank; practice balances only, no
         real money.
       </div>
@@ -1369,19 +1369,19 @@ export default function App() {
             {!logoError ? (
               <img
                 src={BANK_LOGO_PATH}
-                alt="YourNextDoor Online Bank emblem"
+                alt="Chase Online Premium Banking emblem"
                 className="brand-logo-img"
                 referrerPolicy="no-referrer"
                 onError={() => setLogoError(true)}
               />
             ) : (
               <span className="brand-icon-fallback" aria-hidden="true">
-                YN
+                CP
               </span>
             )}
             <span className="brand-wordmark">
-              <span className="brand-wordmark-primary">YourNextDoor</span>
-              <span className="brand-wordmark-accent">Online Bank</span>
+              <span className="brand-wordmark-primary">Chase Online</span>
+              <span className="brand-wordmark-accent">Premium Banking</span>
             </span>
           </a>
 
@@ -1507,8 +1507,8 @@ export default function App() {
               <div className="hero-grid">
                 <div>
                   <h2 className="hero-brand-title">
-                    <span className="hero-brand-primary">YourNextDoor</span>
-                    <span className="hero-brand-secondary">Online Bank</span>
+                    <span className="hero-brand-primary">Chase Online</span>
+                    <span className="hero-brand-secondary">Premium Banking</span>
                   </h2>
                   <div className="hero-brand-rule" aria-hidden="true" />
                   <p className="hero-lead">
@@ -1541,7 +1541,7 @@ export default function App() {
                     playsInline
                     width="100%"
                     poster={!heroImgError ? BANK_BUILDING_PATH : undefined}
-                    aria-label="YourNextDoor Online Bank showcase video"
+                    aria-label="Chase Online Premium Banking showcase video"
                   >
                     <source src="your-video-link.mp4" type="video/mp4" />
                   </video>
@@ -1627,13 +1627,13 @@ export default function App() {
                     {!debitPhotoError ? (
                       <img
                         src={DEBIT_CARD_PHOTO_PATH}
-                        alt="Royal blue YourNextDoor Online Bank Debit Card"
+                        alt="Royal blue Chase Online Premium Banking Debit Card"
                         referrerPolicy="no-referrer"
                         onError={() => setDebitPhotoError(true)}
                       />
                     ) : (
                       <div className="card-photo-fallback">
-                        YourNextDoor Online Bank · Debit Card
+                        Chase Online Premium Banking · Debit Card
                       </div>
                     )}
                   </div>
@@ -1668,13 +1668,13 @@ export default function App() {
                     {!creditPhotoError ? (
                       <img
                         src={CREDIT_CARD_PHOTO_PATH}
-                        alt="Midnight sapphire YourNextDoor Online Bank Credit Card"
+                        alt="Midnight sapphire Chase Online Premium Banking Credit Card"
                         referrerPolicy="no-referrer"
                         onError={() => setCreditPhotoError(true)}
                       />
                     ) : (
                       <div className="card-photo-fallback">
-                        YourNextDoor Online Bank · Credit Card
+                        Chase Online Premium Banking · Credit Card
                       </div>
                     )}
                   </div>
@@ -1859,14 +1859,14 @@ export default function App() {
               <details>
                 <summary>Is any real money or real government ID required?</summary>
                 <p>
-                  No. YourNextDoor Online Bank is a simulated banking platform. Never upload real
+                  No. Chase Online Premium Banking is a simulated banking platform. Never upload real
                   government IDs — use the built-in sample test image generator on the KYC page.
                 </p>
               </details>
             </section>
 
             <section className="cta-band">
-              <h3>Ready to bank or manage YourNextDoor Online Bank?</h3>
+              <h3>Ready to bank or manage Chase Online Premium Banking?</h3>
               <p>
                 Create a customer account in seconds, sign in to manage your debit and credit cards,
                 or enter Owner Control to fund accounts and oversee the ledger.
@@ -2670,7 +2670,7 @@ export default function App() {
                 <span className="font-mono-num">{me.accounts[0]?.no}</span>
               </p>
               <p>
-                <strong>Bank:</strong> YourNextDoor Online Bank
+                <strong>Bank:</strong> Chase Online Premium Banking
               </p>
               <p style={{ marginBottom: 0, color: 'var(--muted)', fontSize: '0.9rem' }}>
                 Direct account credits and debits are managed exclusively by Owner Control.
@@ -2952,12 +2952,12 @@ export default function App() {
               {!debitPhotoError ? (
                 <img
                   src={DEBIT_CARD_PHOTO_PATH}
-                  alt="YourNextDoor Online Bank Debit Card"
+                  alt="Chase Online Premium Banking Debit Card"
                   referrerPolicy="no-referrer"
                   onError={() => setDebitPhotoError(true)}
                 />
               ) : (
-                <div className="card-photo-fallback">YourNextDoor Online Bank · Debit</div>
+                <div className="card-photo-fallback">Chase Online Premium Banking · Debit</div>
               )}
             </div>
 
@@ -3033,7 +3033,7 @@ export default function App() {
               <>
                 <div className="debit-card-visual">
                   <div className="debit-card-top">
-                    <strong>YourNextDoor Online Bank · Debit</strong>
+                    <strong>Chase Online Premium Banking · Debit</strong>
                     <span>{me.card.frozen ? 'FROZEN' : 'ACTIVE'}</span>
                   </div>
                   <div className="debit-card-number">**** **** **** {me.card.last4}</div>
@@ -3164,12 +3164,12 @@ export default function App() {
               {!creditPhotoError ? (
                 <img
                   src={CREDIT_CARD_PHOTO_PATH}
-                  alt="YourNextDoor Online Bank Credit Card"
+                  alt="Chase Online Premium Banking Credit Card"
                   referrerPolicy="no-referrer"
                   onError={() => setCreditPhotoError(true)}
                 />
               ) : (
-                <div className="card-photo-fallback">YourNextDoor Online Bank · Credit</div>
+                <div className="card-photo-fallback">Chase Online Premium Banking · Credit</div>
               )}
             </div>
 
@@ -3244,7 +3244,7 @@ export default function App() {
                 >
                   <div className="debit-card-top">
                     <strong>
-                      YourNextDoor Online Bank · {me.creditCard.tier || 'Credit'}
+                      Chase Online Premium Banking · {me.creditCard.tier || 'Credit'}
                     </strong>
                     <span>{me.creditCard.frozen ? 'FROZEN' : 'ACTIVE'}</span>
                   </div>
@@ -3895,7 +3895,7 @@ export default function App() {
                   <legend>Send ACH Transfer to Linked U.S. Bank</legend>
                   <div className="form-grid">
                     <div className="form-row">
-                      <label htmlFor="ach-from">From YourNextDoor account</label>
+                      <label htmlFor="ach-from">From Chase Online Premium Banking account</label>
                       <select
                         id="ach-from"
                         value={usTransferFrom}
@@ -4362,7 +4362,7 @@ export default function App() {
       {/* ================= FOOTER ================= */}
       <footer className="site-footer">
         <p>
-          YourNextDoor Online Bank — Built as a hands-on learning and practice project to showcase
+          Chase Online Premium Banking — Built as a hands-on learning and practice project to showcase
           modern online banking design (not a real bank; all accounts use practice balances with no
           real money).
         </p>

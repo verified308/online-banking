@@ -297,7 +297,7 @@ export const kycLabel = (status: KycStatus): string => {
 
 export function nameFromDirectory(directory: DirectoryEntry[], acctNo: string): string {
   const found = directory.find(d => d.accounts.includes(acctNo));
-  return found ? found.name : 'YourNextDoor Online Bank';
+  return found ? found.name : 'Chase Online Premium Banking';
 }
 
 export function getUserTx(

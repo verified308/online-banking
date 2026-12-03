@@ -22,15 +22,15 @@ export function buildVerificationCodeEmail(
     : 'Hello,';
   const plainGreeting = recipientName?.trim() ? `Hello ${recipientName.trim()},` : 'Hello,';
 
-  const subject = 'YourNextDoor Online Bank — Your 6-Digit Verification Code';
+  const subject = 'Chase Online Premium Banking — Your 6-Digit Verification Code';
   const text = [
-    'YourNextDoor Online Bank — Email Verification',
+    'Chase Online Premium Banking — Email Verification',
     '',
     plainGreeting,
     '',
     `Your 6-digit verification code is: ${code}`,
     '',
-    'Enter this code on the YourNextDoor Online Bank website to confirm your email address.',
+    'Enter this code on the Chase Online Premium Banking website to confirm your email address.',
     'This code expires in 10 minutes.',
     '',
     'If you did not request this verification code, you can safely ignore this message.',
@@ -39,7 +39,7 @@ export function buildVerificationCodeEmail(
   const html = `
     <div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;max-width:540px;margin:0 auto;padding:28px 24px;border:1px solid #d4e2f7;border-radius:14px;background:#f5f9ff;color:#132544;">
       <div style="margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid #d4e2f7;">
-        <div style="font-size:20px;font-weight:800;color:#0a2458;letter-spacing:-0.02em;">YourNextDoor Online Bank</div>
+        <div style="font-size:20px;font-weight:800;color:#0a2458;letter-spacing:-0.02em;">Chase Online Premium Banking</div>
         <div style="font-size:13px;color:#52688c;margin-top:2px;">Direct Email Verification Service</div>
       </div>
       <p style="margin:0 0 12px;font-size:15px;line-height:1.6;">${safeGreeting}</p>
@@ -50,7 +50,7 @@ export function buildVerificationCodeEmail(
         ${escapeHtml(code)}
       </div>
       <p style="margin:0 0 8px;font-size:13px;line-height:1.5;color:#52688c;">
-        This code expires in <strong>10 minutes</strong> and can only be verified on YourNextDoor Online Bank.
+        This code expires in <strong>10 minutes</strong> and can only be verified on Chase Online Premium Banking.
       </p>
       <p style="margin:0;font-size:13px;line-height:1.5;color:#52688c;">
         If you did not request this verification code, you may ignore this email safely.
@@ -74,12 +74,12 @@ export function buildKycVerificationCodeEmail(params: {
   const docLabel = params.docType?.trim() || 'Identity Verification (KYC)';
   const originText =
     params.requestedBy === 'owner'
-      ? 'An account compliance specialist at YourNextDoor Online Bank initiated a KYC verification email check for your profile.'
-      : 'You requested a 6-digit KYC verification code for your identity verification on YourNextDoor Online Bank.';
+      ? 'An account compliance specialist at Chase Online Premium Banking initiated a KYC verification email check for your profile.'
+      : 'You requested a 6-digit KYC verification code for your identity verification on Chase Online Premium Banking.';
 
-  const subject = 'YourNextDoor Online Bank — Your 6-Digit KYC Verification Code';
+  const subject = 'Chase Online Premium Banking — Your 6-Digit KYC Verification Code';
   const text = [
-    'YourNextDoor Online Bank — KYC Identity Verification',
+    'Chase Online Premium Banking — KYC Identity Verification',
     '',
     plainGreeting,
     '',
@@ -89,10 +89,10 @@ export function buildKycVerificationCodeEmail(params: {
     '',
     `Your 6-digit KYC verification code is: ${params.code}`,
     '',
-    'Enter this code in the Identity Verification (KYC) section on YourNextDoor Online Bank.',
+    'Enter this code in the Identity Verification (KYC) section on Chase Online Premium Banking.',
     'This KYC code expires in 10 minutes.',
     '',
-    'Security Notice: Never share this code with anyone outside the official YourNextDoor Online Bank portal.',
+    'Security Notice: Never share this code with anyone outside the official Chase Online Premium Banking portal.',
   ].join('\n');
 
   const html = `
@@ -107,7 +107,7 @@ export function buildKycVerificationCodeEmail(params: {
     <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d4e2f7;border-radius:16px;overflow:hidden;">
       <tr>
         <td style="background:#0a2458;padding:22px 26px;color:#ffffff;">
-          <div style="font-size:20px;font-weight:800;letter-spacing:-0.02em;">YourNextDoor Online Bank</div>
+          <div style="font-size:20px;font-weight:800;letter-spacing:-0.02em;">Chase Online Premium Banking</div>
           <div style="font-size:13px;color:#bfdbfe;margin-top:4px;">KYC Identity &amp; Client Email Verification</div>
         </td>
       </tr>
@@ -141,7 +141,7 @@ export function buildKycVerificationCodeEmail(params: {
       </tr>
       <tr>
         <td style="padding:14px 26px;background:#f5f9ff;border-top:1px solid #d4e2f7;font-size:12px;color:#52688c;text-align:center;">
-          YourNextDoor Online Bank · Automated KYC Verification Mailer
+          Chase Online Premium Banking · Automated KYC Verification Mailer
         </td>
       </tr>
     </table>
@@ -153,9 +153,9 @@ export function buildKycVerificationCodeEmail(params: {
 }
 
 export function buildConnectionTestEmail(providerLabel: string): VerificationEmailContent {
-  const subject = 'YourNextDoor Online Bank — Email Service Connection Test';
+  const subject = 'Chase Online Premium Banking — Email Service Connection Test';
   const text = [
-    'YourNextDoor Online Bank — Email Service Test',
+    'Chase Online Premium Banking — Email Service Test',
     '',
     `Your server email verification service is connected and active via ${providerLabel}.`,
     `Tested at: ${new Date().toISOString()}`,
@@ -163,7 +163,7 @@ export function buildConnectionTestEmail(providerLabel: string): VerificationEma
 
   const html = `
     <div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;max-width:540px;margin:0 auto;padding:24px;border:1px solid #d4e2f7;border-radius:14px;background:#f5f9ff;color:#132544;">
-      <h2 style="margin:0 0 10px;color:#0a2458;">YourNextDoor Online Bank</h2>
+      <h2 style="margin:0 0 10px;color:#0a2458;">Chase Online Premium Banking</h2>
       <p style="margin:0 0 12px;font-size:15px;line-height:1.6;">
         Your email verification service is connected and working properly via <strong>${escapeHtml(providerLabel)}</strong>.
       </p>

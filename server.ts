@@ -414,7 +414,7 @@ function createFreshDb(existingClaim?: OwnerClaim): ServerBankDB {
     ownerClaim: existingClaim,
     emailVerifications: {},
   };
-  pushAudit(db, 'System', 'Ledger initialized', 'YourNextDoor Online Bank server database ready');
+  pushAudit(db, 'System', 'Ledger initialized', 'Chase Online Premium Banking server database ready');
   return db;
 }
 
@@ -631,7 +631,7 @@ async function startServer() {
     res.json({
       ok: true,
       status: 'online',
-      service: 'YourNextDoor Online Bank API',
+      service: 'Chase Online Premium Banking API',
       timestamp: now(),
     });
   });
@@ -1609,7 +1609,7 @@ async function startServer() {
       );
 
       const prompt = [
-        'You are an automated KYC document and selfie verification engine for a simulated banking application (YourNextDoor Online Bank).',
+        'You are an automated KYC document and selfie verification engine for a simulated banking application (Chase Online Premium Banking).',
         'Examine the two provided images: Image 1 is the submitted identity document front; Image 2 is the live selfie capture.',
         `Declared applicant profile:`,
         `- Full Name: ${String(fullName)}`,
@@ -2858,7 +2858,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`YourNextDoor Online Bank server running on http://0.0.0.0:${PORT}`);
+    console.log(`Chase Online Premium Banking server running on http://0.0.0.0:${PORT}`);
   });
 }
 

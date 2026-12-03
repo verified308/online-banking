@@ -161,7 +161,7 @@ export function getPublicEndpointInfo(req: Request, port: number): ServerEndpoin
   return {
     ok: true,
     status: 'online',
-    serviceName: 'YourNextDoor Online Bank API',
+    serviceName: 'Chase Online Premium Banking API',
     origin,
     apiBaseUrl: `${origin}/api`,
     healthUrl: `${origin}/api/health`,

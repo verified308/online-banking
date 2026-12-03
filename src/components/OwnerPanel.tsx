@@ -1238,7 +1238,7 @@ export const OwnerPanel: React.FC<OwnerPanelProps> = ({
           <h3>Credit &amp; Debit User Accounts</h3>
           <div className="notice-box">
             Only Owner Control can credit or debit simulated money on customer accounts. Every user
-            who opens an account on YourNextDoor Online Bank appears in the selector below.
+            who opens an account on Chase Online Premium Banking appears in the selector below.
           </div>
 
           {allAccts.length === 0 ? (

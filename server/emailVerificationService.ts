@@ -68,13 +68,13 @@ function getDefaultFromAddress(): string | null {
   const explicitFrom = env('SMTP_FROM') || env('EMAIL_FROM');
   if (explicitFrom) return explicitFrom;
   if (env('SMTP_USER') && env('SMTP_USER').includes('@')) {
-    return `YourNextDoor Online Bank <${env('SMTP_USER')}>`;
+    return `Chase Online Premium Banking <${env('SMTP_USER')}>`;
   }
   if (env('GMAIL_USER')) {
-    return `YourNextDoor Online Bank <${env('GMAIL_USER')}>`;
+    return `Chase Online Premium Banking <${env('GMAIL_USER')}>`;
   }
   if (env('RESEND_API_KEY')) {
-    return 'YourNextDoor Online Bank <onboarding@resend.dev>';
+    return 'Chase Online Premium Banking <onboarding@resend.dev>';
   }
   return null;
 }
@@ -202,11 +202,11 @@ function parseFromHeader(fromAddr: string): { name: string; email: string } {
   const match = /^(.*)<([^>]+)>$/.exec(fromAddr.trim());
   if (match) {
     return {
-      name: match[1].trim().replace(/^"|"$/g, '') || 'YourNextDoor Online Bank',
+      name: match[1].trim().replace(/^"|"$/g, '') || 'Chase Online Premium Banking',
       email: match[2].trim(),
     };
   }
-  return { name: 'YourNextDoor Online Bank', email: fromAddr.trim() };
+  return { name: 'Chase Online Premium Banking', email: fromAddr.trim() };
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<globalThis.Response> {
@@ -241,7 +241,7 @@ export async function deliverEmailMessage(
 
   const resendKey = env('RESEND_API_KEY');
   if (resendKey) {
-    const fromAddr = getDefaultFromAddress() || 'YourNextDoor Online Bank <onboarding@resend.dev>';
+    const fromAddr = getDefaultFromAddress() || 'Chase Online Premium Banking <onboarding@resend.dev>';
     const res = await fetchWithTimeout('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
